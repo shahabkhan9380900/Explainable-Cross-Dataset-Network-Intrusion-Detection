@@ -1,0 +1,17 @@
+Metric,Value
+Number of Features,66.0
+Training Samples,1948553.0
+Testing Samples,486445.0
+Number of Classes,14.0
+OOB Accuracy,0.9996181782071106
+Test Accuracy,0.999646414291441
+Weighted Precision,0.999637476866487
+Weighted Recall,0.999646414291441
+Weighted F1-Score,0.9996413837155419
+Macro Precision,0.9119641473211029
+Macro Recall,0.8926806491878908
+Macro F1-Score,0.9014978362760034
+Macro ROC-AUC,0.9921975079533117
+Weighted ROC-AUC,0.9999734127820682
+Prediction Time (seconds),5.590544700622559
+Probability Prediction Time (seconds),5.693475246429443
