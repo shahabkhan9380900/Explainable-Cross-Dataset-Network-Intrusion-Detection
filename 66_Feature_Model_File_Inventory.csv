@@ -1,0 +1,19 @@
+File,Folder,Extension,Size_MB,Modified
+CICIDS2017_Feature_Columns_66.pkl,Dataset for 66 features,.pkl,0.0013,2026-12-04 17:57:57
+CICIDS2017_LabelEncoder_66.pkl,Dataset for 66 features,.pkl,0.0006,2026-12-04 17:57:57
+LightGBM_66_Features_Columns.pkl,LightGBM_66_Features_Results,.pkl,0.0013,2026-12-04 23:40:15
+LightGBM_66_Features_Model.pkl,LightGBM_66_Features_Results,.pkl,10.1108,2026-12-04 23:40:15
+LightGBM_66_LabelEncoder.pkl,LightGBM_66_Features_Results,.pkl,0.0006,2026-12-04 23:40:15
+MLP_66_Features_Best_Model.h5,MLP_66_Features_Results,.h5,0.7489,2026-12-05 00:03:36
+MLP_66_Features_Final_Model.h5,MLP_66_Features_Results,.h5,0.7489,2026-12-05 00:04:18
+LabelEncoder_66_Features.pkl,Random_Forest_66_Features\Preprocessing,.pkl,0.0006,2026-12-04 13:08:03
+Selected_66_Features.json,Random_Forest_66_Features\Preprocessing,.json,0.0016,2026-12-04 13:08:03
+RandomForest_66_Features_Configuration.json,Random_Forest_66_Features\Saved_Models,.json,0.0005,2026-12-04 14:22:00
+RandomForest_66_Features_Metadata.json,Random_Forest_66_Features\Saved_Models,.json,0.0033,2026-12-04 14:22:00
+RandomForest_CICIDS2017_66_Features.pkl,Random_Forest_66_Features\Saved_Models,.pkl,30.1785,2026-12-04 14:21:32
+best_transformer_ids.keras,Transformer_66_Features_Results,.keras,3.7829,2026-12-05 14:05:59
+Transformer_IDS_66_Features_Final.keras,Transformer_66_Features_Results,.keras,3.7829,2026-12-05 20:46:19
+Transformer_IDS_66_Features_Final_Weights.weights.h5,Transformer_66_Features_Results,.h5,1.2121,2026-12-05 20:46:19
+XGBoost_66_Features_Experiment_Metadata.json,XGBoost_66_Features_Results,.json,0.0012,2026-12-04 22:37:46
+XGBoost_66_Features_Model.json,XGBoost_66_Features_Results,.json,9.2716,2026-12-04 23:08:19
+XGBoost_66_Features_Model.pkl,XGBoost_66_Features_Results,.pkl,2.3311,2026-12-04 23:09:34

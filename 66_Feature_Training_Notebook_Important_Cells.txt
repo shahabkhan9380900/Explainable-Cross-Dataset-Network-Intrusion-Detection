@@ -1,0 +1,6771 @@
+
+====================================================================================================
+MODEL: Random Forest
+NOTEBOOK: Random forest 66 features.ipynb
+TOTAL CELLS: 40
+====================================================================================================
+
+
+[CELL 0]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 1: IMPORT LIBRARIES AND LOAD PREPARED DATASETS
+# ============================================================
+
+import os
+import time
+import random
+import warnings
+import joblib
+import numpy as np
+import pandas as pd
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.ensemble import RandomForestClassifier
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+    confusion_matrix,
+    roc_auc_score,
+    roc_curve,
+    auc
+)
+
+from sklearn.preprocessing import label_binarize
+
+warnings.filterwarnings("ignore")
+
+# Reproducibility
+SEED = 42
+random.seed(SEED)
+np.random.seed(SEED)
+os.environ["PYTHONHASHSEED"] = str(SEED)
+
+# ------------------------------------------------------------
+# DATASET PATHS
+# ------------------------------------------------------------
+
+cic2017_dir = (
+    r"A:\4th paper completed(25_6_2026)\updated"
+    r"\66 features_models_Datasets code\Dataset for 66 features"
+)
+
+cic2018_dir = (
+    r"A:\4th paper completed(25_6_2026)\updated"
+    r"\66 features_models_Datasets code\cic2018 dataset with code"
+)
+
+# CICIDS2017
+train_path = os.path.join(
+    cic2017_dir, "CICIDS2017_Train_66_Scaled.csv"
+)
+
+test_path = os.path.join(
+    cic2017_dir, "CICIDS2017_Test_66_Scaled.csv"
+)
+
+# CICIDS2018
+known_path = os.path.join(
+    cic2018_dir, "CICIDS2018_Known_66_Scaled.csv"
+)
+
+unseen_path = os.path.join(
+    cic2018_dir, "CICIDS2018_Unseen_66_Scaled.csv"
+)
+
+# Preprocessing objects
+encoder_path = os.path.join(
+    cic2017_dir, "CICIDS2017_LabelEncoder_66.pkl"
+)
+
+features_path = os.path.join(
+    cic2017_dir, "CICIDS2017_Feature_Columns_66.pkl"
+)
+
+# ------------------------------------------------------------
+# LOAD DATASETS
+# ------------------------------------------------------------
+
+train_data = pd.read_csv(train_path)
+test_data = pd.read_csv(test_path)
+
+known_data = pd.read_csv(known_path)
+unseen_data = pd.read_csv(unseen_path)
+
+label_encoder = joblib.load(encoder_path)
+feature_columns = joblib.load(features_path)
+
+# ------------------------------------------------------------
+# VERIFY DATASET STRUCTURE
+# ------------------------------------------------------------
+
+for name, data in {
+    "CICIDS2017 Train": train_data,
+    "CICIDS2017 Test": test_data,
+    "CICIDS2018 Known": known_data,
+    "CICIDS2018 Unseen": unseen_data
+}.items():
+
+    missing_features = set(feature_columns) - set(data.columns)
+
+    if missing_features:
+        raise ValueError(
+            f"{name}: Missing features: {missing_features}"
+        )
+
+print("=" * 60)
+print("ALL DATASETS LOADED SUCCESSFULLY")
+print("=" * 60)
+
+print("CICIDS2017 Train :", train_data.shape)
+print("CICIDS2017 Test  :", test_data.shape)
+print("CICIDS2018 Known :", known_data.shape)
+print("CICIDS2018 Unseen:", unseen_data.shape)
+
+print("\nNumber of Features:", len(feature_columns))
+print("Number of Classes :", len(label_encoder.classes_))
+
+print("\nCICIDS2017 Label Mapping:")
+for i, label in enumerate(label_encoder.classes_):
+    print(f"{i:2d} --> {label}")
+
+print("\nRequired label columns:")
+print("2017 Train:", "label" in train_data.columns)
+print("2017 Test :", "label" in test_data.columns)
+print("2018 Known:", "label" in known_data.columns)
+print("2018 Unseen:", "unseen_label" in unseen_data.columns)
+
+print("\nFeature Order Check:")
+print(
+    list(train_data[feature_columns].columns)
+    == list(test_data[feature_columns].columns)
+    == list(known_data[feature_columns].columns)
+    == list(unseen_data[feature_columns].columns)
+)
+
+print("=" * 60)
+
+
+[CELL 1]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 2: SEPARATE FEATURES AND LABELS
+# ============================================================
+
+# CICIDS2017
+X_train = train_data[feature_columns]
+y_train = train_data["label"].astype("int32")
+
+X_test = test_data[feature_columns]
+y_test = test_data["label"].astype("int32")
+
+# CICIDS2018 known attacks
+X_known = known_data[feature_columns]
+y_known = known_data["label"].astype("int32")
+
+# CICIDS2018 unseen attacks
+X_unseen = unseen_data[feature_columns]
+y_unseen = unseen_data["unseen_label"].astype(str)
+
+# ------------------------------------------------------------
+# LABEL VALIDATION
+# ------------------------------------------------------------
+
+valid_classes = np.arange(len(label_encoder.classes_))
+
+for name, labels in {
+    "CICIDS2017 Train": y_train,
+    "CICIDS2017 Test": y_test,
+    "CICIDS2018 Known": y_known
+}.items():
+
+    invalid = set(labels.unique()) - set(valid_classes)
+
+    if invalid:
+        raise ValueError(f"{name}: Invalid encoded labels: {invalid}")
+
+# ------------------------------------------------------------
+# FEATURE VALIDATION
+# ------------------------------------------------------------
+
+for name, features in {
+    "Train": X_train,
+    "Test": X_test,
+    "Known": X_known,
+    "Unseen": X_unseen
+}.items():
+
+    if features.shape[1] != 66:
+        raise ValueError(f"{name}: Expected 66 features")
+
+    if not all(pd.api.types.is_numeric_dtype(features[c])
+               for c in features.columns):
+        raise ValueError(f"{name}: Non-numeric feature detected")
+
+# ------------------------------------------------------------
+# SUMMARY
+# ------------------------------------------------------------
+
+print("=" * 60)
+print("FEATURES AND LABELS PREPARED")
+print("=" * 60)
+
+print("Training Features :", X_train.shape)
+print("Training Labels   :", y_train.shape)
+
+print("Testing Features  :", X_test.shape)
+print("Testing Labels    :", y_test.shape)
+
+print("Known Features    :", X_known.shape)
+print("Known Labels      :", y_known.shape)
+
+print("Unseen Features   :", X_unseen.shape)
+print("Unseen Labels     :", y_unseen.shape)
+
+print("\nUnique CICIDS2017 Train Labels:")
+print(sorted(y_train.unique()))
+
+print("\nUnique CICIDS2018 Known Labels:")
+print(sorted(y_known.unique()))
+
+print("\nCICIDS2018 Unseen Attack Labels:")
+print(sorted(y_unseen.unique()))
+
+print("\nLabel Validation: PASSED")
+print("Feature Validation: PASSED")
+
+print("=" * 60)
+
+
+[CELL 2]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 3: CREATE RANDOM FOREST MODEL
+# ============================================================
+
+rf_model = RandomForestClassifier(
+
+    n_estimators=200,
+    criterion="gini",
+
+    max_depth=None,
+
+    min_samples_split=2,
+    min_samples_leaf=1,
+
+    max_features="sqrt",
+
+    bootstrap=True,
+
+    class_weight="balanced",
+
+    random_state=SEED,
+
+    n_jobs=-1,
+
+    oob_score=True
+)
+
+print("=" * 60)
+print("RANDOM FOREST MODEL CREATED")
+print("=" * 60)
+
+print("Estimators       :", rf_model.n_estimators)
+print("Criterion        :", rf_model.criterion)
+print("Max Features     :", rf_model.max_features)
+print("Class Weight     :", rf_model.class_weight)
+print("Bootstrap        :", rf_model.bootstrap)
+print("OOB Score        :", rf_model.oob_score)
+print("Random State     :", rf_model.random_state)
+print("Parallel Jobs    :", rf_model.n_jobs)
+
+print("=" * 60)
+
+
+[CELL 3]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 4: TRAIN RANDOM FOREST ON CICIDS2017
+# ============================================================
+
+print("=" * 60)
+print("RANDOM FOREST TRAINING STARTED")
+print("=" * 60)
+
+training_start = time.time()
+
+rf_model.fit(X_train, y_train)
+
+training_time = time.time() - training_start
+
+print("\n" + "=" * 60)
+print("RANDOM FOREST TRAINING COMPLETED")
+print("=" * 60)
+
+print(f"Training Samples : {len(X_train):,}")
+print(f"Number of Features: {X_train.shape[1]}")
+print(f"Number of Classes : {len(rf_model.classes_)}")
+print(f"Number of Trees   : {rf_model.n_estimators}")
+print(f"Training Time     : {training_time:.2f} seconds")
+
+print("\nTrained Classes:")
+print(rf_model.classes_)
+
+print("=" * 60)
+
+
+[CELL 7]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 8: CICIDS2017 CLASSIFICATION REPORT
+# ============================================================
+
+print("=" * 75)
+print("RANDOM FOREST - CICIDS2017 CLASSIFICATION REPORT")
+print("=" * 75)
+
+print(
+    classification_report(
+        y_test,
+        y_pred_2017,
+        labels=np.arange(len(label_encoder.classes_)),
+        target_names=label_encoder.classes_,
+        digits=4,
+        zero_division=0
+    )
+)
+
+print("=" * 75)
+
+
+[CELL 8]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 9: CICIDS2017 CONFUSION MATRIX
+# ============================================================
+
+cm_2017 = confusion_matrix(
+    y_test,
+    y_pred_2017,
+    labels=np.arange(len(label_encoder.classes_))
+)
+
+plt.figure(figsize=(15, 12))
+
+sns.heatmap(
+    cm_2017,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=label_encoder.classes_,
+    yticklabels=label_encoder.classes_
+)
+
+plt.xlabel("Predicted Label")
+plt.ylabel("True Label")
+plt.title("Random Forest Confusion Matrix - CICIDS2017")
+
+plt.xticks(rotation=90)
+plt.yticks(rotation=0)
+
+plt.tight_layout()
+plt.show()
+
+print("Confusion Matrix Shape:", cm_2017.shape)
+
+
+[CELL 10]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 11: CICIDS2018 KNOWN PERFORMANCE METRICS
+# ============================================================
+
+accuracy_known = accuracy_score(y_known, y_pred_known)
+
+precision_known = precision_score(
+    y_known, y_pred_known,
+    average="weighted",
+    zero_division=0
+)
+
+recall_known = recall_score(
+    y_known, y_pred_known,
+    average="weighted",
+    zero_division=0
+)
+
+f1_known = f1_score(
+    y_known, y_pred_known,
+    average="weighted",
+    zero_division=0
+)
+
+macro_f1_known = f1_score(
+    y_known, y_pred_known,
+    average="macro",
+    zero_division=0
+)
+
+print("=" * 65)
+print("RANDOM FOREST - CICIDS2018 KNOWN PERFORMANCE")
+print("=" * 65)
+
+print(f"Accuracy       : {accuracy_known:.6f}")
+print(f"Precision      : {precision_known:.6f}")
+print(f"Recall         : {recall_known:.6f}")
+print(f"Weighted F1    : {f1_known:.6f}")
+print(f"Macro F1       : {macro_f1_known:.6f}")
+
+print("\n" + "=" * 75)
+print("CLASSIFICATION REPORT - ALL 14 CLASSES")
+print("=" * 75)
+
+print(classification_report(
+    y_known,
+    y_pred_known,
+    labels=np.arange(len(label_encoder.classes_)),
+    target_names=label_encoder.classes_,
+    digits=4,
+    zero_division=0
+))
+
+print("=" * 75)
+
+
+[CELL 11]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 12: CONSISTENT MACRO F1 AND CONFUSION MATRIX
+# ============================================================
+
+all_classes = np.arange(len(label_encoder.classes_))
+
+# Macro F1 across all 14 CICIDS2017 classes
+macro_f1_known = f1_score(
+    y_known,
+    y_pred_known,
+    labels=all_classes,
+    average="macro",
+    zero_division=0
+)
+
+# Confusion matrix across all 14 classes
+cm_known = confusion_matrix(
+    y_known,
+    y_pred_known,
+    labels=all_classes
+)
+
+print("=" * 65)
+print("CICIDS2018 KNOWN - CORRECTED EVALUATION")
+print("=" * 65)
+
+print(f"Accuracy       : {accuracy_known:.6f}")
+print(f"Weighted F1    : {f1_known:.6f}")
+print(f"Macro F1 (14)  : {macro_f1_known:.6f}")
+
+print("\nConfusion Matrix Shape:", cm_known.shape)
+
+plt.figure(figsize=(15, 12))
+
+sns.heatmap(
+    cm_known,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=label_encoder.classes_,
+    yticklabels=label_encoder.classes_
+)
+
+plt.xlabel("Predicted Label")
+plt.ylabel("True Label")
+plt.title("Random Forest Confusion Matrix - CICIDS2018 Known")
+
+plt.xticks(rotation=90)
+plt.yticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+print("=" * 65)
+
+
+[CELL 14]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 15: UNSEEN ATTACK PREDICTION CONFIDENCE
+# ============================================================
+
+print("=" * 65)
+print("RANDOM FOREST - UNSEEN ATTACK CONFIDENCE ANALYSIS")
+print("=" * 65)
+
+# Predict class probabilities
+prob_unseen = rf_model.predict_proba(X_unseen)
+
+# Find Benign class index
+benign_index = np.where(
+    rf_model.classes_ == 0
+)[0][0]
+
+# Maximum prediction confidence
+max_confidence = np.max(prob_unseen, axis=1)
+
+# Benign probability
+benign_probability = prob_unseen[:, benign_index]
+
+# Confidence summary
+print("\nMaximum Prediction Confidence:")
+print(pd.Series(max_confidence).describe().round(6))
+
+print("\nBenign Probability:")
+print(pd.Series(benign_probability).describe().round(6))
+
+# Confidence by unseen attack
+confidence_df = pd.DataFrame({
+    "True_Unseen_Label": y_unseen.values,
+    "Maximum_Confidence": max_confidence,
+    "Benign_Probability": benign_probability
+})
+
+print("\nConfidence by Unseen Attack:")
+print(
+    confidence_df.groupby("True_Unseen_Label")[
+        ["Maximum_Confidence", "Benign_Probability"]
+    ].agg(["mean", "min", "max"]).round(6)
+)
+
+print("=" * 65)
+
+
+[CELL 31]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 29: DECODE CICIDS2018 LABELS AND VERIFY CLASS MAPPING
+# ============================================================
+
+print("=" * 85)
+print("CICIDS2017 LABEL ENCODER CLASSES")
+print("=" * 85)
+
+for class_id, class_name in enumerate(label_encoder.classes_):
+    print(f"{class_id:2d} -> {class_name}")
+
+print("\n" + "=" * 85)
+print("CICIDS2018 ENCODED LABEL DISTRIBUTION")
+print("=" * 85)
+
+print(known_raw["label"].value_counts().sort_index())
+
+# Decode CICIDS2018 numeric labels
+known_decoded = known_raw.copy()
+
+known_decoded["Attack_Category"] = label_encoder.inverse_transform(
+    known_decoded["label"].astype(int)
+)
+
+# Use original text labels for CICIDS2017
+train_decoded = train_original_raw.copy()
+
+train_decoded["Attack_Category"] = (
+    train_decoded["label"].astype(str)
+)
+
+print("\n" + "=" * 85)
+print("CICIDS2018 DECODED LABEL DISTRIBUTION")
+print("=" * 85)
+
+print(known_decoded["Attack_Category"].value_counts())
+
+print("\n" + "=" * 85)
+print("CROSS-DATASET CLASS PRESENCE")
+print("=" * 85)
+
+comparison = pd.DataFrame({
+    "CICIDS2017_Count": train_decoded["Attack_Category"].value_counts(),
+    "CICIDS2018_Count": known_decoded["Attack_Category"].value_counts()
+}).fillna(0).astype(int)
+
+print(comparison.to_string())
+
+print("\n" + "=" * 85)
+print("LABEL DECODING COMPLETED")
+print("=" * 85)
+
+
+[CELL 32]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 30: ALIGNED CLASS-WISE FEATURE DISTRIBUTION COMPARISON
+# ============================================================
+
+features_to_compare = [
+    "ece_flag_counts",
+    "cwr_flag_counts",
+    "avg_bwd_bulk_rate"
+]
+
+common_classes = sorted(
+    set(train_decoded["Attack_Category"].unique()) &
+    set(known_decoded["Attack_Category"].unique())
+)
+
+print("=" * 115)
+print("MATCHED ATTACK-CATEGORY FEATURE COMPARISON")
+print("=" * 115)
+
+for feature in features_to_compare:
+
+    print("\n" + "=" * 115)
+    print("FEATURE:", feature)
+    print("=" * 115)
+
+    results = []
+
+    for attack in common_classes:
+
+        row = {"Attack_Category": attack}
+
+        for dataset_name, df in [
+            ("CICIDS2017", train_decoded),
+            ("CICIDS2018", known_decoded)
+        ]:
+
+            values = df.loc[
+                df["Attack_Category"] == attack, feature
+            ]
+
+            row[f"{dataset_name}_Count"] = len(values)
+            row[f"{dataset_name}_Nonzero_%"] = (
+                (values != 0).mean() * 100
+            )
+            row[f"{dataset_name}_Mean"] = values.mean()
+            row[f"{dataset_name}_Median"] = values.median()
+            row[f"{dataset_name}_Maximum"] = values.max()
+
+        results.append(row)
+
+    comparison = pd.DataFrame(results)
+
+    numeric_columns = comparison.select_dtypes(
+        include="number"
+    ).columns
+
+    comparison[numeric_columns] = comparison[numeric_columns].round(6)
+
+    print(comparison.to_string(index=False))
+
+print("\n" + "=" * 115)
+print("MATCHED CLASS COMPARISON COMPLETED")
+print("=" * 115)
+
+====================================================================================================
+MODEL: XGBoost
+NOTEBOOK: XGBoost Code for 66 features.ipynb
+TOTAL CELLS: 44
+====================================================================================================
+
+
+[CELL 0]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 1: IMPORT LIBRARIES AND INITIALIZE ENVIRONMENT
+# ============================================================
+
+import os
+import random
+import warnings
+import time
+import json
+import joblib
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+import sklearn
+import xgboost
+
+from sklearn.preprocessing import LabelEncoder
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+    confusion_matrix,
+    roc_auc_score,
+    roc_curve,
+    auc
+)
+
+from xgboost import XGBClassifier
+
+warnings.filterwarnings("ignore")
+
+# Reproducibility
+SEED = 42
+
+random.seed(SEED)
+np.random.seed(SEED)
+
+# Display settings
+pd.set_option("display.max_columns", None)
+pd.set_option("display.max_rows", 10)
+pd.set_option("display.width", 150)
+
+print("=" * 65)
+print("XGBOOST - 66 FEATURES")
+print("ENVIRONMENT INITIALIZATION")
+print("=" * 65)
+
+print("\nPython libraries imported successfully!")
+
+print("\nNumPy Version:", np.__version__)
+print("Pandas Version:", pd.__version__)
+print("Scikit-learn Version:", sklearn.__version__)
+print("XGBoost Version:", xgboost.__version__)
+
+print("\nRandom Seed:", SEED)
+
+print("\nSTEP 1 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 5]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 6: LABEL ENCODING
+# ============================================================
+
+print("=" * 75)
+print("LABEL ENCODING - 14 CLASSES")
+print("=" * 75)
+
+# Initialize encoder
+label_encoder_xgb_66 = LabelEncoder()
+
+# Fit only on training labels
+y_train_xgb_66_encoded = label_encoder_xgb_66.fit_transform(
+    y_train_xgb_66
+)
+
+# Transform testing labels using the same encoder
+y_test_xgb_66_encoded = label_encoder_xgb_66.transform(
+    y_test_xgb_66
+)
+
+# Display class mapping
+print("\nOriginal Label -> Encoded Label")
+print("-" * 45)
+
+for encoded_label, original_label in enumerate(
+    label_encoder_xgb_66.classes_
+):
+    print(f"{original_label} -> {encoded_label}")
+
+print("\nNumber of Encoded Classes:",
+      len(label_encoder_xgb_66.classes_))
+
+print("\nEncoded Training Labels Shape:",
+      y_train_xgb_66_encoded.shape)
+
+print("Encoded Testing Labels Shape:",
+      y_test_xgb_66_encoded.shape)
+
+print("\nUnique Training Encoded Labels:",
+      np.unique(y_train_xgb_66_encoded))
+
+print("Unique Testing Encoded Labels:",
+      np.unique(y_test_xgb_66_encoded))
+
+# Validate encoding
+assert len(label_encoder_xgb_66.classes_) == 14
+assert len(y_train_xgb_66_encoded) == len(y_train_xgb_66)
+assert len(y_test_xgb_66_encoded) == len(y_test_xgb_66)
+
+assert set(np.unique(y_train_xgb_66_encoded)) == set(range(14))
+assert set(np.unique(y_test_xgb_66_encoded)) == set(range(14))
+
+print("\nSTEP 6 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 7]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 8: PREPARE MODEL INPUTS AND INITIALIZE MODEL
+# ============================================================
+
+print("=" * 75)
+print("XGBOOST MODEL INITIALIZATION")
+print("=" * 75)
+
+# Prepare model inputs
+X_train_model_xgb_66 = X_train_xgb_66.copy()
+X_test_model_xgb_66 = X_test_xgb_66.copy()
+
+y_train_model_xgb_66 = y_train_xgb_66_encoded.copy()
+y_test_model_xgb_66 = y_test_xgb_66_encoded.copy()
+
+# Initialize XGBoost classifier with original parameters
+xgb_model_66 = XGBClassifier(
+    n_estimators=200,
+    max_depth=8,
+    learning_rate=0.1,
+    subsample=0.8,
+    colsample_bytree=0.8,
+    objective="multi:softmax",
+    num_class=14,
+    eval_metric="mlogloss",
+    random_state=SEED,
+    n_jobs=-1
+)
+
+print("\nTraining Features Shape:", X_train_model_xgb_66.shape)
+print("Testing Features Shape:", X_test_model_xgb_66.shape)
+
+print("\nTraining Labels Shape:", y_train_model_xgb_66.shape)
+print("Testing Labels Shape:", y_test_model_xgb_66.shape)
+
+print("\nNumber of Classes:", len(label_encoder_xgb_66.classes_))
+print("Number of Features:", X_train_model_xgb_66.shape[1])
+
+print("\nXGBoost Hyperparameters:")
+for parameter, value in xgb_model_66.get_params().items():
+    if parameter in [
+        "n_estimators", "max_depth", "learning_rate",
+        "subsample", "colsample_bytree", "objective",
+        "num_class", "eval_metric", "random_state", "n_jobs"
+    ]:
+        print(f"{parameter}: {value}")
+
+print("\nSTEP 8 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 8]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 9: TRAIN XGBOOST MODEL
+# ============================================================
+
+print("=" * 75)
+print("XGBOOST MODEL TRAINING")
+print("=" * 75)
+
+print("\nTraining samples:", X_train_model_xgb_66.shape[0])
+print("Training features:", X_train_model_xgb_66.shape[1])
+print("Number of classes:", len(label_encoder_xgb_66.classes_))
+print("Number of estimators:", xgb_model_66.n_estimators)
+
+print("\nTraining started...")
+training_start_xgb_66 = time.time()
+
+xgb_model_66.fit(
+    X_train_model_xgb_66,
+    y_train_model_xgb_66
+)
+
+training_end_xgb_66 = time.time()
+
+training_time_xgb_66 = (
+    training_end_xgb_66 - training_start_xgb_66
+)
+
+print("\nTraining completed successfully!")
+
+print(
+    "\nXGBoost Training Time: "
+    f"{training_time_xgb_66:.2f} seconds"
+)
+
+print(
+    "XGBoost Training Time: "
+    f"{training_time_xgb_66 / 60:.2f} minutes"
+)
+
+print("\nModel Classes:", xgb_model_66.classes_)
+print("Number of Trees:", xgb_model_66.n_estimators)
+
+print("\nSTEP 9 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 10]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 11: OVERALL CLASSIFICATION PERFORMANCE
+# ============================================================
+
+print("=" * 75)
+print("XGBOOST OVERALL CLASSIFICATION PERFORMANCE")
+print("=" * 75)
+
+# Calculate overall metrics
+accuracy_xgb_66 = accuracy_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66
+)
+
+weighted_precision_xgb_66 = precision_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    average="weighted",
+    zero_division=0
+)
+
+weighted_recall_xgb_66 = recall_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    average="weighted",
+    zero_division=0
+)
+
+weighted_f1_xgb_66 = f1_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    average="weighted",
+    zero_division=0
+)
+
+macro_precision_xgb_66 = precision_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    average="macro",
+    zero_division=0
+)
+
+macro_recall_xgb_66 = recall_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    average="macro",
+    zero_division=0
+)
+
+macro_f1_xgb_66 = f1_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    average="macro",
+    zero_division=0
+)
+
+# Store overall metrics
+overall_metrics_xgb_66 = {
+    "Accuracy": accuracy_xgb_66,
+    "Weighted Precision": weighted_precision_xgb_66,
+    "Weighted Recall": weighted_recall_xgb_66,
+    "Weighted F1-Score": weighted_f1_xgb_66,
+    "Macro Precision": macro_precision_xgb_66,
+    "Macro Recall": macro_recall_xgb_66,
+    "Macro F1-Score": macro_f1_xgb_66,
+    "Training Time (seconds)": training_time_xgb_66,
+    "Prediction Time (seconds)": prediction_time_xgb_66
+}
+
+print("\nOVERALL PERFORMANCE METRICS")
+print("-" * 55)
+
+for metric, value in overall_metrics_xgb_66.items():
+    if "Time" in metric:
+        print(f"{metric}: {value:.4f}")
+    else:
+        print(f"{metric}: {value:.6f} ({value * 100:.4f}%)")
+
+# Generate detailed classification report
+classification_report_xgb_66 = classification_report(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    labels=np.arange(14),
+    target_names=[
+        str(label)
+        for label in label_encoder_xgb_66.classes_
+    ],
+    output_dict=True,
+    zero_division=0
+)
+
+classification_report_df_xgb_66 = pd.DataFrame(
+    classification_report_xgb_66
+).transpose()
+
+print("\nDETAILED CLASSIFICATION REPORT")
+print("-" * 75)
+print(classification_report_df_xgb_66.round(6))
+
+print("\nSTEP 11 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 11]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 12: CONFUSION MATRIX
+# ============================================================
+
+print("=" * 75)
+print("XGBOOST CONFUSION MATRIX")
+print("=" * 75)
+
+# Generate confusion matrix using fixed class order
+confusion_matrix_xgb_66 = confusion_matrix(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    labels=np.arange(14)
+)
+
+print("\nConfusion Matrix Shape:",
+      confusion_matrix_xgb_66.shape)
+
+print("\nCONFUSION MATRIX")
+print("-" * 75)
+
+confusion_matrix_df_xgb_66 = pd.DataFrame(
+    confusion_matrix_xgb_66,
+    index=[
+        f"Actual_{label}"
+        for label in label_encoder_xgb_66.classes_
+    ],
+    columns=[
+        f"Predicted_{label}"
+        for label in label_encoder_xgb_66.classes_
+    ]
+)
+
+print(confusion_matrix_df_xgb_66.to_string())
+
+# Calculate correct and incorrect predictions
+correct_predictions_xgb_66 = int(
+    np.trace(confusion_matrix_xgb_66)
+)
+
+incorrect_predictions_xgb_66 = int(
+    confusion_matrix_xgb_66.sum() - correct_predictions_xgb_66
+)
+
+print("\nTotal Test Samples:",
+      confusion_matrix_xgb_66.sum())
+
+print("Correct Predictions:",
+      correct_predictions_xgb_66)
+
+print("Incorrect Predictions:",
+      incorrect_predictions_xgb_66)
+
+print("\nSTEP 12 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 12]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 13: CONFUSION MATRIX VISUALIZATION
+# ============================================================
+
+print("=" * 75)
+print("CONFUSION MATRIX VISUALIZATION")
+print("=" * 75)
+
+class_labels_xgb_66 = [
+    str(label) for label in label_encoder_xgb_66.classes_
+]
+
+# ------------------------------------------------------------
+# 1. LOG-SCALED CONFUSION MATRIX
+# ------------------------------------------------------------
+
+plt.figure(figsize=(15, 12))
+
+sns.heatmap(
+    np.log1p(confusion_matrix_xgb_66),
+    annot=confusion_matrix_xgb_66,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=class_labels_xgb_66,
+    yticklabels=class_labels_xgb_66,
+    linewidths=0.3,
+    cbar_kws={"label": "Log-scaled count: log(1 + count)"}
+)
+
+plt.title(
+    "XGBoost - Confusion Matrix (Log-Scaled Counts)",
+    fontsize=16,
+    fontweight="bold",
+    pad=15
+)
+
+plt.xlabel("Predicted Class", fontsize=12)
+plt.ylabel("Actual Class", fontsize=12)
+
+plt.xticks(rotation=45)
+plt.yticks(rotation=0)
+
+plt.tight_layout()
+plt.show()
+
+# ------------------------------------------------------------
+# 2. ROW-NORMALIZED CONFUSION MATRIX
+# ------------------------------------------------------------
+
+row_sums_xgb_66 = confusion_matrix_xgb_66.sum(axis=1)
+
+confusion_matrix_normalized_xgb_66 = np.divide(
+    confusion_matrix_xgb_66.astype(float),
+    row_sums_xgb_66[:, np.newaxis],
+    out=np.zeros_like(
+        confusion_matrix_xgb_66,
+        dtype=float
+    ),
+    where=row_sums_xgb_66[:, np.newaxis] != 0
+)
+
+plt.figure(figsize=(15, 12))
+
+sns.heatmap(
+    confusion_matrix_normalized_xgb_66,
+    annot=True,
+    fmt=".3f",
+    cmap="YlGnBu",
+    xticklabels=class_labels_xgb_66,
+    yticklabels=class_labels_xgb_66,
+    linewidths=0.3,
+    vmin=0,
+    vmax=1,
+    cbar_kws={"label": "Proportion"}
+)
+
+plt.title(
+    "XGBoost - Row-Normalized Confusion Matrix",
+    fontsize=16,
+    fontweight="bold",
+    pad=15
+)
+
+plt.xlabel("Predicted Class", fontsize=12)
+plt.ylabel("Actual Class", fontsize=12)
+
+plt.xticks(rotation=45)
+plt.yticks(rotation=0)
+
+plt.tight_layout()
+plt.show()
+
+print("\nBoth confusion matrix visualizations generated.")
+print("\nSTEP 13 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 13]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 14: PER-CLASS PERFORMANCE ANALYSIS
+# ============================================================
+
+print("=" * 75)
+print("XGBOOST PER-CLASS PERFORMANCE")
+print("=" * 75)
+
+# Calculate per-class metrics
+per_class_precision_xgb_66 = precision_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    labels=np.arange(14),
+    average=None,
+    zero_division=0
+)
+
+per_class_recall_xgb_66 = recall_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    labels=np.arange(14),
+    average=None,
+    zero_division=0
+)
+
+per_class_f1_xgb_66 = f1_score(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    labels=np.arange(14),
+    average=None,
+    zero_division=0
+)
+
+per_class_support_xgb_66 = np.bincount(
+    y_test_model_xgb_66,
+    minlength=14
+)
+
+# Calculate class accuracy from confusion matrix
+per_class_accuracy_xgb_66 = np.divide(
+    np.diag(confusion_matrix_xgb_66),
+    confusion_matrix_xgb_66.sum(axis=1),
+    out=np.zeros(14, dtype=float),
+    where=confusion_matrix_xgb_66.sum(axis=1) != 0
+)
+
+# Create per-class results table
+per_class_results_xgb_66 = pd.DataFrame({
+    "Class": label_encoder_xgb_66.classes_,
+    "Precision": per_class_precision_xgb_66,
+    "Recall": per_class_recall_xgb_66,
+    "F1_Score": per_class_f1_xgb_66,
+    "Support": per_class_support_xgb_66,
+    "Class_Accuracy": per_class_accuracy_xgb_66
+})
+
+print("\nPER-CLASS PERFORMANCE TABLE")
+print("-" * 100)
+
+print(
+    per_class_results_xgb_66.to_string(
+        index=False,
+        formatters={
+            "Precision": "{:.6f}".format,
+            "Recall": "{:.6f}".format,
+            "F1_Score": "{:.6f}".format,
+            "Class_Accuracy": "{:.6f}".format
+        }
+    )
+)
+
+print("\nLowest 5 Classes by F1-Score:")
+print(
+    per_class_results_xgb_66
+    .sort_values("F1_Score")
+    .head(5)
+    .to_string(index=False)
+)
+
+print("\nHighest 5 Classes by F1-Score:")
+print(
+    per_class_results_xgb_66
+    .sort_values("F1_Score", ascending=False)
+    .head(5)
+    .to_string(index=False)
+)
+
+print("\nSTEP 14 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 15]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 16: PER-CLASS ROC-AUC
+# ============================================================
+
+print("=" * 75)
+print("PER-CLASS ROC-AUC ANALYSIS")
+print("=" * 75)
+
+per_class_roc_auc_xgb_66 = []
+
+for class_index in range(14):
+
+    # Convert target into one-vs-rest binary labels
+    y_binary_xgb_66 = (
+        y_test_model_xgb_66 == class_index
+    ).astype(int)
+
+    # Calculate class-specific ROC-AUC
+    class_auc_xgb_66 = roc_auc_score(
+        y_binary_xgb_66,
+        y_proba_xgb_66[:, class_index]
+    )
+
+    per_class_roc_auc_xgb_66.append(
+        class_auc_xgb_66
+    )
+
+# Create per-class ROC-AUC dataframe
+per_class_roc_auc_df_xgb_66 = pd.DataFrame({
+    "Class": label_encoder_xgb_66.classes_,
+    "ROC_AUC": per_class_roc_auc_xgb_66,
+    "Support": per_class_support_xgb_66
+})
+
+print("\nPER-CLASS ROC-AUC RESULTS")
+print("-" * 75)
+
+print(
+    per_class_roc_auc_df_xgb_66.to_string(
+        index=False,
+        formatters={
+            "ROC_AUC": "{:.6f}".format
+        }
+    )
+)
+
+print("\nLowest 5 Classes by ROC-AUC:")
+print(
+    per_class_roc_auc_df_xgb_66
+    .sort_values("ROC_AUC")
+    .head(5)
+    .to_string(index=False)
+)
+
+print("\nHighest 5 Classes by ROC-AUC:")
+print(
+    per_class_roc_auc_df_xgb_66
+    .sort_values("ROC_AUC", ascending=False)
+    .head(5)
+    .to_string(index=False)
+)
+
+print("\nSTEP 16 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 20]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 21: SAVE AND RELOAD TRAINED MODEL
+# ============================================================
+
+print("=" * 75)
+print("SAVING AND VERIFYING XGBOOST MODEL")
+print("=" * 75)
+
+# Model save path
+model_path_xgb_66 = os.path.join(
+    output_dir_xgb_66,
+    "XGBoost_66_Features_Model.json"
+)
+
+# Save trained model
+xgb_model_66.save_model(
+    model_path_xgb_66
+)
+
+print("\nModel saved at:")
+print(model_path_xgb_66)
+
+# Verify file existence
+print(
+    "\nModel file exists:",
+    os.path.exists(model_path_xgb_66)
+)
+
+# Reload model
+xgb_model_66_reloaded = XGBClassifier()
+
+xgb_model_66_reloaded.load_model(
+    model_path_xgb_66
+)
+
+print("\nModel reloaded successfully.")
+
+# Verify model classes
+print(
+    "Original model classes:",
+    xgb_model_66.classes_
+)
+
+print(
+    "Reloaded model classes:",
+    xgb_model_66_reloaded.classes_
+)
+
+# Compare predictions on a sample
+sample_size_xgb_66 = min(
+    1000,
+    len(X_test_model_xgb_66)
+)
+
+original_sample_predictions_xgb_66 = (
+    xgb_model_66.predict(
+        X_test_model_xgb_66.iloc[:sample_size_xgb_66]
+    )
+)
+
+reloaded_sample_predictions_xgb_66 = (
+    xgb_model_66_reloaded.predict(
+        X_test_model_xgb_66.iloc[:sample_size_xgb_66]
+    )
+)
+
+predictions_match_xgb_66 = np.array_equal(
+    original_sample_predictions_xgb_66,
+    reloaded_sample_predictions_xgb_66
+)
+
+print("\nRELOADING VERIFICATION")
+print("-" * 50)
+
+print("Sample size:", sample_size_xgb_66)
+
+print(
+    "Original and reloaded predictions match:",
+    predictions_match_xgb_66
+)
+
+print("\nSTEP 21 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 24]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 25: SAVE CLASSIFICATION REPORT CSV
+# ============================================================
+
+print("=" * 75)
+print("SAVING XGBOOST CLASSIFICATION REPORT")
+print("=" * 75)
+
+# Generate complete classification report dictionary
+classification_report_dict_xgb_66 = classification_report(
+    y_test_model_xgb_66,
+    y_pred_xgb_66,
+    labels=np.arange(14),
+    target_names=[
+        str(label) for label in label_encoder_xgb_66.classes_
+    ],
+    output_dict=True,
+    zero_division=0
+)
+
+# Convert report into dataframe
+classification_report_save_df_xgb_66 = pd.DataFrame(
+    classification_report_dict_xgb_66
+).transpose()
+
+# Save classification report
+classification_report_path_xgb_66 = os.path.join(
+    output_dir_xgb_66,
+    "XGBoost_66_Features_Classification_Report.csv"
+)
+
+classification_report_save_df_xgb_66.to_csv(
+    classification_report_path_xgb_66,
+    index=True
+)
+
+print("\nClassification report saved at:")
+print(classification_report_path_xgb_66)
+
+print(
+    "\nFile exists:",
+    os.path.exists(classification_report_path_xgb_66)
+)
+
+print("\nClassification report shape:")
+print(classification_report_save_df_xgb_66.shape)
+
+print("\nSaved classification report:")
+print(
+    classification_report_save_df_xgb_66.to_string(
+        float_format=lambda x: f"{x:.6f}"
+    )
+)
+
+print("\nSTEP 25 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 28]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 1: SAVE TRAINED XGBOOST MODEL
+# ============================================================
+
+import os
+
+output_dir_xgb_66 = (
+    r"A:\4th paper completed(25_6_2026)\updated"
+    r"\66 features_models_Datasets code"
+    r"\XGBoost_66_Features_Results"
+)
+
+os.makedirs(output_dir_xgb_66, exist_ok=True)
+
+model_save_path_xgb_66 = os.path.join(
+    output_dir_xgb_66,
+    "XGBoost_66_Features_Model.json"
+)
+
+# Save the already-trained model
+xgb_model_66.save_model(model_save_path_xgb_66)
+
+# Verify saved file
+print("=" * 75)
+print("XGBOOST MODEL SAVING")
+print("=" * 75)
+
+print("\nModel saved successfully.")
+print("Model path:", model_save_path_xgb_66)
+print("File exists:", os.path.isfile(model_save_path_xgb_66))
+
+if os.path.isfile(model_save_path_xgb_66):
+    print(
+        "File size:",
+        round(os.path.getsize(model_save_path_xgb_66) / (1024 * 1024), 2),
+        "MB"
+    )
+
+print("\nModel classes:", xgb_model_66.classes_)
+print("Model features:", xgb_model_66.n_features_in_)
+
+print("\nSTEP 1 COMPLETED")
+print("=" * 75)
+
+
+[CELL 29]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 1: SAVE TRAINED MODEL AS PKL
+# ============================================================
+
+import os
+import joblib
+
+output_dir_xgb_66 = (
+    r"A:\4th paper completed(25_6_2026)\updated"
+    r"\66 features_models_Datasets code"
+    r"\XGBoost_66_Features_Results"
+)
+
+os.makedirs(output_dir_xgb_66, exist_ok=True)
+
+model_save_path_xgb_66 = os.path.join(
+    output_dir_xgb_66,
+    "XGBoost_66_Features_Model.pkl"
+)
+
+# Save existing trained model
+joblib.dump(
+    xgb_model_66,
+    model_save_path_xgb_66,
+    compress=3
+)
+
+print("=" * 75)
+print("XGBOOST MODEL SAVED AS PKL")
+print("=" * 75)
+
+print("\nModel path:", model_save_path_xgb_66)
+print("File exists:", os.path.isfile(model_save_path_xgb_66))
+
+if os.path.isfile(model_save_path_xgb_66):
+    print(
+        "File size:",
+        round(os.path.getsize(model_save_path_xgb_66) / (1024 * 1024), 2),
+        "MB"
+    )
+
+print("\nModel type:", type(xgb_model_66))
+print("Number of classes:", len(xgb_model_66.classes_))
+print("Number of features:", xgb_model_66.n_features_in_)
+
+print("\nSTEP 1 COMPLETED")
+print("=" * 75)
+
+
+[CELL 30]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 2: RELOAD AND VERIFY SAVED PKL MODEL
+# ============================================================
+
+import joblib
+import numpy as np
+import os
+
+xgb_model_66_reloaded = joblib.load(
+    model_save_path_xgb_66
+)
+
+print("=" * 75)
+print("XGBOOST PKL MODEL VERIFICATION")
+print("=" * 75)
+
+print("\nReloaded model type:",
+      type(xgb_model_66_reloaded))
+
+print("Number of features:",
+      xgb_model_66_reloaded.n_features_in_)
+
+print("Model classes:",
+      xgb_model_66_reloaded.classes_)
+
+# Compare predictions on 1,000 CICIDS2017 test records
+sample_xgb_66 = X_test_xgb_66.iloc[:1000]
+
+original_predictions_xgb_66 = (
+    xgb_model_66.predict(sample_xgb_66)
+)
+
+reloaded_predictions_xgb_66 = (
+    xgb_model_66_reloaded.predict(sample_xgb_66)
+)
+
+print("\nPrediction verification:")
+print(
+    "Predictions identical:",
+    np.array_equal(
+        original_predictions_xgb_66,
+        reloaded_predictions_xgb_66
+    )
+)
+
+if not np.array_equal(
+    original_predictions_xgb_66,
+    reloaded_predictions_xgb_66
+):
+    raise ValueError("Reloaded model predictions do not match.")
+
+print("\nPKL file exists:",
+      os.path.isfile(model_save_path_xgb_66))
+
+print("\nSTEP 2 COMPLETED")
+print("=" * 75)
+
+
+[CELL 35]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 7: VERIFY KNOWN-DATASET LABEL MAPPING
+# ============================================================
+
+print("=" * 75)
+print("STEP 7: VERIFY CICIDS2018 KNOWN LABEL MAPPING")
+print("=" * 75)
+
+print("\n1. XGBoost model output classes:")
+print(xgb_model_66_reloaded.classes_)
+
+print("\n2. CICIDS2018 known encoded-label distribution:")
+display(
+    known_encoded_labels_xgb_66
+    .value_counts()
+    .sort_index()
+    .rename_axis("Encoded Label")
+    .reset_index(name="Record Count")
+)
+
+print("\n3. Original-to-mapped-to-encoded label relationships:")
+label_mapping_check_xgb_66 = (
+    cicids2018_known_xgb_66[
+        ["original_label", "mapped_label", "label"]
+    ]
+    .drop_duplicates()
+    .sort_values(["label", "original_label"])
+    .reset_index(drop=True)
+)
+
+display(label_mapping_check_xgb_66)
+
+print("\n4. Label encoder classes:")
+label_encoder_path_xgb_66 = os.path.join(
+    cic2017_dir_xgb_66,
+    "CICIDS2017_LabelEncoder_66.pkl"
+)
+
+label_encoder_xgb_66 = joblib.load(
+    label_encoder_path_xgb_66
+)
+
+print(label_encoder_xgb_66.classes_)
+
+print("\n5. Encoded label compatibility:")
+print(
+    "All known labels exist in model classes:",
+    set(known_encoded_labels_xgb_66.unique()).issubset(
+        set(xgb_model_66_reloaded.classes_)
+    )
+)
+
+print("\nSTEP 7 COMPLETED")
+print("=" * 75)
+
+
+[CELL 36]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 8: VERIFY SEMANTIC LABEL ALIGNMENT
+# ============================================================
+
+print("=" * 75)
+print("STEP 8: SEMANTIC LABEL ALIGNMENT AUDIT")
+print("=" * 75)
+
+# Re-encode CICIDS2018 mapped labels using the original encoder
+known_labels_reencoded_xgb_66 = (
+    label_encoder_xgb_66.transform(
+        known_mapped_labels_xgb_66.astype(str)
+    )
+)
+
+# Compare with the existing encoded labels
+label_alignment_xgb_66 = np.array_equal(
+    known_labels_reencoded_xgb_66,
+    known_encoded_labels_xgb_66.to_numpy()
+)
+
+print("\n1. Label alignment verification:")
+print(
+    "Re-encoded labels match existing labels:",
+    label_alignment_xgb_66
+)
+
+# Show the complete semantic class-to-ID mapping
+class_mapping_xgb_66 = pd.DataFrame({
+    "Encoded Class ID": np.arange(
+        len(label_encoder_xgb_66.classes_)
+    ),
+    "Semantic Class Name": label_encoder_xgb_66.classes_
+})
+
+print("\n2. Original training class mapping:")
+display(class_mapping_xgb_66)
+
+# Show actual CICIDS2018 label relationships
+print("\n3. CICIDS2018 mapped labels and encoded IDs:")
+display(
+    cicids2018_known_xgb_66[
+        ["mapped_label", "label"]
+    ]
+    .drop_duplicates()
+    .sort_values("label")
+    .reset_index(drop=True)
+)
+
+print("\n4. Final verification:")
+print(
+    "All encoded labels belong to the 14 model classes:",
+    set(known_encoded_labels_xgb_66.unique()).issubset(
+        set(range(len(label_encoder_xgb_66.classes_)))
+    )
+)
+
+print(
+    "Model output classes:",
+    xgb_model_66_reloaded.classes_
+)
+
+print("\nSTEP 8 COMPLETED")
+print("=" * 75)
+
+
+[CELL 38]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 9: KNOWN DATASET CLASSIFICATION EVALUATION
+# ============================================================
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+    confusion_matrix
+)
+
+print("=" * 75)
+print("STEP 9: CICIDS2018 KNOWN DATASET EVALUATION")
+print("=" * 75)
+
+# True and predicted labels
+y_true_known_xgb_66 = known_labels_reencoded_xgb_66
+y_pred_known_eval_xgb_66 = y_pred_known_xgb_66
+
+# Overall metrics
+known_accuracy_xgb_66 = accuracy_score(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66
+)
+
+known_precision_macro_xgb_66 = precision_score(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    average="macro",
+    zero_division=0
+)
+
+known_recall_macro_xgb_66 = recall_score(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    average="macro",
+    zero_division=0
+)
+
+known_f1_macro_xgb_66 = f1_score(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    average="macro",
+    zero_division=0
+)
+
+known_precision_weighted_xgb_66 = precision_score(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    average="weighted",
+    zero_division=0
+)
+
+known_recall_weighted_xgb_66 = recall_score(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    average="weighted",
+    zero_division=0
+)
+
+known_f1_weighted_xgb_66 = f1_score(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    average="weighted",
+    zero_division=0
+)
+
+# Display overall metrics
+known_metrics_xgb_66 = pd.DataFrame({
+    "Metric": [
+        "Accuracy",
+        "Macro Precision",
+        "Macro Recall",
+        "Macro F1-score",
+        "Weighted Precision",
+        "Weighted Recall",
+        "Weighted F1-score"
+    ],
+    "Score": [
+        known_accuracy_xgb_66,
+        known_precision_macro_xgb_66,
+        known_recall_macro_xgb_66,
+        known_f1_macro_xgb_66,
+        known_precision_weighted_xgb_66,
+        known_recall_weighted_xgb_66,
+        known_f1_weighted_xgb_66
+    ]
+})
+
+print("\n1. Overall classification metrics:")
+display(known_metrics_xgb_66.round(6))
+
+# Per-class classification report
+class_names_xgb_66 = label_encoder_xgb_66.classes_
+
+print("\n2. Per-class classification report:")
+
+known_classification_report_xgb_66 = classification_report(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    labels=np.arange(len(class_names_xgb_66)),
+    target_names=class_names_xgb_66,
+    output_dict=True,
+    zero_division=0
+)
+
+known_classification_report_df_xgb_66 = pd.DataFrame(
+    known_classification_report_xgb_66
+).transpose()
+
+display(known_classification_report_df_xgb_66.round(6))
+
+# Confusion matrix
+known_confusion_matrix_xgb_66 = confusion_matrix(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    labels=np.arange(len(class_names_xgb_66))
+)
+
+print("\n3. Confusion matrix:")
+known_confusion_matrix_df_xgb_66 = pd.DataFrame(
+    known_confusion_matrix_xgb_66,
+    index=class_names_xgb_66,
+    columns=class_names_xgb_66
+)
+
+display(known_confusion_matrix_df_xgb_66)
+
+print("\n4. Evaluation dimensions:")
+print("True labels:", y_true_known_xgb_66.shape)
+print("Predictions:", y_pred_known_eval_xgb_66.shape)
+
+print("\nSTEP 9 COMPLETED")
+print("=" * 75)
+
+
+[CELL 39]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 9.1: MACRO METRIC CONSISTENCY AUDIT
+# ============================================================
+
+print("=" * 75)
+print("STEP 9.1: MACRO METRIC CONSISTENCY AUDIT")
+print("=" * 75)
+
+all_class_ids_xgb_66 = np.arange(
+    len(label_encoder_xgb_66.classes_)
+)
+
+# Classes actually present in CICIDS2018 known ground truth
+supported_class_ids_xgb_66 = np.unique(
+    y_true_known_xgb_66
+)
+
+# Metrics across all 14 model classes
+macro_all_classes_xgb_66 = {
+    "Precision": precision_score(
+        y_true_known_xgb_66,
+        y_pred_known_eval_xgb_66,
+        labels=all_class_ids_xgb_66,
+        average="macro",
+        zero_division=0
+    ),
+    "Recall": recall_score(
+        y_true_known_xgb_66,
+        y_pred_known_eval_xgb_66,
+        labels=all_class_ids_xgb_66,
+        average="macro",
+        zero_division=0
+    ),
+    "F1-score": f1_score(
+        y_true_known_xgb_66,
+        y_pred_known_eval_xgb_66,
+        labels=all_class_ids_xgb_66,
+        average="macro",
+        zero_division=0
+    )
+}
+
+# Metrics across the 11 classes present in the ground truth
+macro_supported_classes_xgb_66 = {
+    "Precision": precision_score(
+        y_true_known_xgb_66,
+        y_pred_known_eval_xgb_66,
+        labels=supported_class_ids_xgb_66,
+        average="macro",
+        zero_division=0
+    ),
+    "Recall": recall_score(
+        y_true_known_xgb_66,
+        y_pred_known_eval_xgb_66,
+        labels=supported_class_ids_xgb_66,
+        average="macro",
+        zero_division=0
+    ),
+    "F1-score": f1_score(
+        y_true_known_xgb_66,
+        y_pred_known_eval_xgb_66,
+        labels=supported_class_ids_xgb_66,
+        average="macro",
+        zero_division=0
+    )
+}
+
+macro_comparison_xgb_66 = pd.DataFrame({
+    "Metric": ["Precision", "Recall", "F1-score"],
+    "All 14 Model Classes": [
+        macro_all_classes_xgb_66["Precision"],
+        macro_all_classes_xgb_66["Recall"],
+        macro_all_classes_xgb_66["F1-score"]
+    ],
+    "11 Supported Classes": [
+        macro_supported_classes_xgb_66["Precision"],
+        macro_supported_classes_xgb_66["Recall"],
+        macro_supported_classes_xgb_66["F1-score"]
+    ]
+})
+
+print("\n1. Macro metric comparison:")
+display(macro_comparison_xgb_66.round(6))
+
+print("\n2. Classes absent from known ground truth:")
+absent_class_ids_xgb_66 = np.setdiff1d(
+    all_class_ids_xgb_66,
+    supported_class_ids_xgb_66
+)
+
+for class_id in absent_class_ids_xgb_66:
+    print(
+        class_id,
+        "->",
+        label_encoder_xgb_66.classes_[class_id]
+    )
+
+print("\n3. Number of supported classes:",
+      len(supported_class_ids_xgb_66))
+
+print("Number of model classes:",
+      len(all_class_ids_xgb_66))
+
+print("\n4. Accuracy verification:")
+print(
+    "Accuracy:",
+    accuracy_score(
+        y_true_known_xgb_66,
+        y_pred_known_eval_xgb_66
+    )
+)
+
+print("\nSTEP 9.1 COMPLETED")
+print("=" * 75)
+
+
+[CELL 40]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 10: PREDICTION ERROR AND FALSE-BENIGN ANALYSIS
+# ============================================================
+
+print("=" * 75)
+print("STEP 10: FALSE-BENIGN AND CLASS-WISE ERROR ANALYSIS")
+print("=" * 75)
+
+# 1. Predicted class distribution
+predicted_class_distribution_xgb_66 = (
+    pd.Series(y_pred_known_eval_xgb_66)
+    .value_counts()
+    .sort_index()
+)
+
+predicted_distribution_df_xgb_66 = pd.DataFrame({
+    "Class ID": predicted_class_distribution_xgb_66.index,
+    "Class Name": [
+        label_encoder_xgb_66.classes_[i]
+        for i in predicted_class_distribution_xgb_66.index
+    ],
+    "Predicted Records": predicted_class_distribution_xgb_66.values
+})
+
+print("\n1. Predicted class distribution:")
+display(predicted_distribution_df_xgb_66)
+
+# 2. Actual attack records incorrectly classified as Benign
+benign_class_id_xgb_66 = int(
+    label_encoder_xgb_66.transform(["Benign"])[0]
+)
+
+actual_attack_mask_xgb_66 = (
+    y_true_known_xgb_66 != benign_class_id_xgb_66
+)
+
+false_benign_mask_xgb_66 = (
+    actual_attack_mask_xgb_66
+    & (y_pred_known_eval_xgb_66 == benign_class_id_xgb_66)
+)
+
+total_attack_records_xgb_66 = int(
+    np.sum(actual_attack_mask_xgb_66)
+)
+
+false_benign_count_xgb_66 = int(
+    np.sum(false_benign_mask_xgb_66)
+)
+
+false_benign_rate_xgb_66 = (
+    false_benign_count_xgb_66 / total_attack_records_xgb_66
+    if total_attack_records_xgb_66 > 0 else 0
+)
+
+print("\n2. False-benign analysis:")
+print("Total actual attack records:", total_attack_records_xgb_66)
+print("Attack records predicted as Benign:", false_benign_count_xgb_66)
+print("False-benign rate:", round(false_benign_rate_xgb_66, 6))
+print("False-benign percentage:", round(false_benign_rate_xgb_66 * 100, 4), "%")
+
+# 3. Class-wise actual records and errors
+class_error_rows_xgb_66 = []
+
+for class_id in np.unique(y_true_known_xgb_66):
+    class_mask = y_true_known_xgb_66 == class_id
+    class_support = int(np.sum(class_mask))
+
+    correct_count = int(
+        np.sum(
+            y_pred_known_eval_xgb_66[class_mask] == class_id
+        )
+    )
+
+    predicted_benign_count = int(
+        np.sum(
+            y_pred_known_eval_xgb_66[class_mask]
+            == benign_class_id_xgb_66
+        )
+    )
+
+    class_error_rows_xgb_66.append({
+        "Class": label_encoder_xgb_66.classes_[class_id],
+        "Support": class_support,
+        "Correct Predictions": correct_count,
+        "Incorrect Predictions": class_support - correct_count,
+        "Predicted as Benign": predicted_benign_count,
+        "Recall (%)": round(
+            correct_count / class_support * 100, 4
+        )
+    })
+
+class_error_analysis_xgb_66 = pd.DataFrame(
+    class_error_rows_xgb_66
+)
+
+print("\n3. Class-wise error analysis:")
+display(class_error_analysis_xgb_66)
+
+# 4. Total benign predictions and actual benign records
+actual_benign_count_xgb_66 = int(
+    np.sum(~actual_attack_mask_xgb_66)
+)
+
+predicted_benign_count_xgb_66 = int(
+    np.sum(
+        y_pred_known_eval_xgb_66 == benign_class_id_xgb_66
+    )
+)
+
+print("\n4. Benign prediction summary:")
+print("Actual Benign records:", actual_benign_count_xgb_66)
+print("Predicted Benign records:", predicted_benign_count_xgb_66)
+
+print("\nSTEP 10 COMPLETED")
+print("=" * 75)
+
+
+[CELL 41]
+------------------------------------------------------------------------------------------
+# ============================================================
+# XGBOOST - 66 FEATURES
+# STEP 11: KNOWN, UNSEEN AND ZERO-DAY CONFUSION MATRICES
+# ============================================================
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.metrics import confusion_matrix
+
+print("=" * 75)
+print("STEP 11: CICIDS2018 CONFUSION MATRIX VISUALIZATIONS")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 1. KNOWN DATASET CONFUSION MATRIX
+# ------------------------------------------------------------
+
+cm_known_xgb_66 = confusion_matrix(
+    y_true_known_xgb_66,
+    y_pred_known_eval_xgb_66,
+    labels=np.arange(14)
+)
+
+plt.figure(figsize=(16, 12))
+sns.heatmap(
+    cm_known_xgb_66,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=label_encoder_xgb_66.classes_,
+    yticklabels=label_encoder_xgb_66.classes_
+)
+plt.title("XGBoost - CICIDS2018 Known Dataset Confusion Matrix")
+plt.xlabel("Predicted Class")
+plt.ylabel("Actual Class")
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+
+# ------------------------------------------------------------
+# 2. UNSEEN DATASET CONFUSION MATRIX
+# Actual unseen attack categories vs predicted known classes
+# ------------------------------------------------------------
+
+unseen_actual_names_xgb_66 = (
+    unseen_original_labels_xgb_66.astype(str).to_numpy()
+)
+
+unseen_predicted_names_xgb_66 = (
+    label_encoder_xgb_66.inverse_transform(
+        y_pred_unseen_xgb_66
+    )
+)
+
+unseen_actual_classes_xgb_66 = sorted(
+    np.unique(unseen_actual_names_xgb_66)
+)
+
+cm_unseen_xgb_66 = confusion_matrix(
+    unseen_actual_names_xgb_66,
+    unseen_predicted_names_xgb_66,
+    labels=unseen_actual_classes_xgb_66
+)
+
+plt.figure(figsize=(16, 6))
+sns.heatmap(
+    cm_unseen_xgb_66,
+    annot=True,
+    fmt="d",
+    cmap="Oranges",
+    xticklabels=label_encoder_xgb_66.classes_,
+    yticklabels=unseen_actual_classes_xgb_66
+)
+plt.title("XGBoost - CICIDS2018 Unseen Attack Prediction Matrix")
+plt.xlabel("Predicted Known Class")
+plt.ylabel("Actual Unseen Attack")
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+
+# ------------------------------------------------------------
+# 3. ZERO-DAY ATTACK PREDICTION DISTRIBUTION
+# ------------------------------------------------------------
+
+zero_day_prediction_counts_xgb_66 = (
+    pd.DataFrame({
+        "Actual Unseen Attack": unseen_actual_names_xgb_66,
+        "Predicted Known Class": unseen_predicted_names_xgb_66
+    })
+    .groupby(
+        ["Actual Unseen Attack", "Predicted Known Class"]
+    )
+    .size()
+    .reset_index(name="Records")
+)
+
+zero_day_pivot_xgb_66 = (
+    zero_day_prediction_counts_xgb_66
+    .pivot(
+        index="Actual Unseen Attack",
+        columns="Predicted Known Class",
+        values="Records"
+    )
+    .fillna(0)
+)
+
+plt.figure(figsize=(15, 5))
+sns.heatmap(
+    zero_day_pivot_xgb_66,
+    annot=True,
+    fmt=".0f",
+    cmap="Reds"
+)
+plt.title("XGBoost - Zero-Day / Unseen Attack Prediction Distribution")
+plt.xlabel("Predicted Known Class")
+plt.ylabel("Actual Unseen Attack")
+plt.xticks(rotation=45, ha="right")
+plt.tight_layout()
+plt.show()
+
+print("\nSTEP 11 COMPLETED")
+print("=" * 75)
+
+====================================================================================================
+MODEL: LightGBM
+NOTEBOOK: LightGBM Codes for 66 features.ipynb
+TOTAL CELLS: 13
+====================================================================================================
+
+
+[CELL 0]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 1: Import Libraries and Locate 66-Feature Datasets
+# ============================================================
+
+import os
+import time
+import numpy as np
+import pandas as pd
+import joblib
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from lightgbm import LGBMClassifier
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+    confusion_matrix,
+    roc_auc_score,
+    roc_curve
+)
+
+from sklearn.preprocessing import label_binarize
+
+SEED = 42
+np.random.seed(SEED)
+
+BASE_PATH = r"A:\4th paper completed(25_6_2026)\updated\66 features_models_Datasets code"
+
+print("=" * 70)
+print("LIGHTGBM 66-FEATURE WORKFLOW")
+print("=" * 70)
+
+print("NumPy:", np.__version__)
+print("Pandas:", pd.__version__)
+print("Base path exists:", os.path.exists(BASE_PATH))
+
+if not os.path.exists(BASE_PATH):
+    raise FileNotFoundError(f"Base folder not found: {BASE_PATH}")
+
+print("\nRelevant dataset and feature files:\n")
+
+for root, dirs, files in os.walk(BASE_PATH):
+    for file in files:
+        lower_name = file.lower()
+
+        if (
+            lower_name.endswith((".csv", ".pkl", ".joblib"))
+            and (
+                "cicids2017" in lower_name
+                or "66" in lower_name
+                or "feature_columns" in lower_name
+                or "labelencoder" in lower_name
+            )
+        ):
+            print(os.path.join(root, file))
+
+print("\n" + "=" * 70)
+print("STEP 1 COMPLETED")
+print("=" * 70)
+
+
+[CELL 1]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 2: Load Scaled CICIDS2017 66-Feature Datasets
+# ============================================================
+
+DATA_PATH = os.path.join(BASE_PATH, "Dataset for 66 features")
+
+TRAIN_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_Train_66_Scaled.csv"
+)
+
+TEST_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_Test_66_Scaled.csv"
+)
+
+FEATURE_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_Feature_Columns_66.pkl"
+)
+
+ENCODER_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_LabelEncoder_66.pkl"
+)
+
+# Verify files
+for path in [TRAIN_PATH, TEST_PATH, FEATURE_PATH, ENCODER_PATH]:
+    print(os.path.basename(path), ":", os.path.exists(path))
+
+if not all(os.path.exists(p) for p in [
+    TRAIN_PATH, TEST_PATH, FEATURE_PATH, ENCODER_PATH
+]):
+    raise FileNotFoundError("One or more required files are missing.")
+
+# Load datasets and preprocessing artifacts
+train_data = pd.read_csv(TRAIN_PATH)
+test_data = pd.read_csv(TEST_PATH)
+
+selected_features = joblib.load(FEATURE_PATH)
+label_encoder = joblib.load(ENCODER_PATH)
+
+print("\n" + "=" * 70)
+print("CICIDS2017 66-FEATURE DATASETS LOADED")
+print("=" * 70)
+
+print("Training shape:", train_data.shape)
+print("Testing shape:", test_data.shape)
+print("Selected features:", len(selected_features))
+print("Encoder classes:", len(label_encoder.classes_))
+
+print("\nTraining missing values:", train_data.isnull().sum().sum())
+print("Testing missing values:", test_data.isnull().sum().sum())
+
+print("\nLabel column exists in training:",
+      "label" in train_data.columns)
+
+print("Label column exists in testing:",
+      "label" in test_data.columns)
+
+print("\nEncoder classes:")
+for i, name in enumerate(label_encoder.classes_):
+    print(f"{i}: {name}")
+
+print("=" * 70)
+print("STEP 2 COMPLETED")
+print("=" * 70)
+
+
+[CELL 3]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 4: Train LightGBM Model on CICIDS2017 (66 Features)
+# ============================================================
+
+lgbm_model_66 = LGBMClassifier(
+    objective="multiclass",
+    num_class=14,
+    n_estimators=300,
+    learning_rate=0.05,
+    num_leaves=64,
+    max_depth=-1,
+    subsample=0.8,
+    colsample_bytree=0.8,
+    random_state=42,
+    n_jobs=-1,
+    verbose=-1
+)
+
+print("=" * 70)
+print("LIGHTGBM 66-FEATURE MODEL TRAINING")
+print("=" * 70)
+
+start_time = time.time()
+
+lgbm_model_66.fit(X_train, y_train)
+
+training_time = time.time() - start_time
+
+print("\nTraining completed successfully.")
+print(f"Training time: {training_time:.2f} seconds")
+print(f"Training samples: {X_train.shape[0]:,}")
+print(f"Features: {X_train.shape[1]}")
+print(f"Classes: {len(lgbm_model_66.classes_)}")
+print(f"Model classes: {lgbm_model_66.classes_}")
+
+print("\n" + "=" * 70)
+print("STEP 4 COMPLETED")
+print("=" * 70)
+
+
+[CELL 4]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 5: Save LightGBM 66-Feature Model
+# ============================================================
+
+OUTPUT_DIR = os.path.join(
+    BASE_PATH,
+    "LightGBM_66_Features_Results"
+)
+
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+MODEL_PATH = os.path.join(
+    OUTPUT_DIR,
+    "LightGBM_66_Features_Model.pkl"
+)
+
+FEATURES_SAVE_PATH = os.path.join(
+    OUTPUT_DIR,
+    "LightGBM_66_Features_Columns.pkl"
+)
+
+ENCODER_SAVE_PATH = os.path.join(
+    OUTPUT_DIR,
+    "LightGBM_66_LabelEncoder.pkl"
+)
+
+joblib.dump(lgbm_model_66, MODEL_PATH)
+joblib.dump(selected_features, FEATURES_SAVE_PATH)
+joblib.dump(label_encoder, ENCODER_SAVE_PATH)
+
+print("=" * 70)
+print("LIGHTGBM MODEL SAVED")
+print("=" * 70)
+
+print("Model:", MODEL_PATH)
+print("Features:", FEATURES_SAVE_PATH)
+print("Label encoder:", ENCODER_SAVE_PATH)
+
+print("\nModel file exists:", os.path.exists(MODEL_PATH))
+print("Model file size:",
+      f"{os.path.getsize(MODEL_PATH) / (1024**2):.2f} MB")
+
+print("\nSTEP 5 COMPLETED")
+print("=" * 70)
+
+
+[CELL 5]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 6: Evaluate LightGBM on CICIDS2017 Test Dataset
+# ============================================================
+
+print("=" * 70)
+print("LIGHTGBM 66-FEATURE: CICIDS2017 TEST EVALUATION")
+print("=" * 70)
+
+start_time = time.time()
+
+y_pred_2017 = lgbm_model_66.predict(X_test)
+
+prediction_time = time.time() - start_time
+
+# Calculate metrics
+accuracy_2017 = accuracy_score(y_test, y_pred_2017)
+
+precision_macro_2017 = precision_score(
+    y_test, y_pred_2017, average="macro", zero_division=0
+)
+recall_macro_2017 = recall_score(
+    y_test, y_pred_2017, average="macro", zero_division=0
+)
+f1_macro_2017 = f1_score(
+    y_test, y_pred_2017, average="macro", zero_division=0
+)
+
+precision_weighted_2017 = precision_score(
+    y_test, y_pred_2017, average="weighted", zero_division=0
+)
+recall_weighted_2017 = recall_score(
+    y_test, y_pred_2017, average="weighted", zero_division=0
+)
+f1_weighted_2017 = f1_score(
+    y_test, y_pred_2017, average="weighted", zero_division=0
+)
+
+print(f"\nAccuracy:          {accuracy_2017 * 100:.4f}%")
+print(f"Macro Precision:  {precision_macro_2017 * 100:.4f}%")
+print(f"Macro Recall:     {recall_macro_2017 * 100:.4f}%")
+print(f"Macro F1-score:   {f1_macro_2017 * 100:.4f}%")
+
+print(f"\nWeighted Precision: {precision_weighted_2017 * 100:.4f}%")
+print(f"Weighted Recall:    {recall_weighted_2017 * 100:.4f}%")
+print(f"Weighted F1-score:  {f1_weighted_2017 * 100:.4f}%")
+
+print(f"\nPrediction time: {prediction_time:.2f} seconds")
+
+class_names = label_encoder.classes_
+
+print("\nCLASSIFICATION REPORT")
+print(classification_report(
+    y_test,
+    y_pred_2017,
+    labels=np.arange(len(class_names)),
+    target_names=class_names,
+    digits=4,
+    zero_division=0
+))
+
+# Confusion matrix
+cm_2017 = confusion_matrix(
+    y_test,
+    y_pred_2017,
+    labels=np.arange(len(class_names))
+)
+
+plt.figure(figsize=(15, 12))
+sns.heatmap(
+    cm_2017,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=class_names,
+    yticklabels=class_names
+)
+plt.title("LightGBM 66 Features - CICIDS2017 Test Confusion Matrix")
+plt.xlabel("Predicted Label")
+plt.ylabel("Actual Label")
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+print("\nSTEP 6 COMPLETED")
+print("=" * 70)
+
+
+[CELL 7]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 8: Prepare CICIDS2018 Known Dataset
+# ============================================================
+
+# Verify all 66 features are available
+missing_features = [
+    col for col in selected_features
+    if col not in cic2018_known.columns
+]
+
+if missing_features:
+    raise ValueError(f"Missing features: {missing_features}")
+
+# Extract features in exact CICIDS2017 training order
+X_2018_known = cic2018_known.loc[:, selected_features].copy()
+
+# Extract actual encoded labels
+y_2018_known = cic2018_known["label"].astype(int).copy()
+
+# Verify labels are compatible with the trained model
+valid_classes = set(lgbm_model_66.classes_)
+dataset_classes = set(y_2018_known.unique())
+
+if not dataset_classes.issubset(valid_classes):
+    raise ValueError(
+        f"Incompatible label classes: {dataset_classes - valid_classes}"
+    )
+
+print("=" * 70)
+print("CICIDS2018 KNOWN DATASET PREPARED")
+print("=" * 70)
+
+print("Feature shape:", X_2018_known.shape)
+print("Label shape:", y_2018_known.shape)
+print("Number of features:", X_2018_known.shape[1])
+print("Feature order matches:",
+      list(X_2018_known.columns) == list(selected_features))
+
+print("\nActual encoded label distribution:")
+print(y_2018_known.value_counts().sort_index())
+
+print("\nOriginal attack label distribution:")
+print(cic2018_known["original_label"].value_counts())
+
+print("\nSTEP 8 COMPLETED")
+print("=" * 70)
+
+
+[CELL 8]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 9: CICIDS2018 Known Cross-Dataset Evaluation
+# ============================================================
+
+print("=" * 70)
+print("LIGHTGBM 66-FEATURE: CICIDS2018 KNOWN EVALUATION")
+print("=" * 70)
+
+start_time = time.time()
+
+y_pred_2018_known = lgbm_model_66.predict(X_2018_known)
+
+prediction_time_2018_known = time.time() - start_time
+
+# Calculate metrics
+accuracy_2018_known = accuracy_score(
+    y_2018_known, y_pred_2018_known
+)
+
+precision_macro_2018_known = precision_score(
+    y_2018_known, y_pred_2018_known,
+    average="macro", zero_division=0
+)
+
+recall_macro_2018_known = recall_score(
+    y_2018_known, y_pred_2018_known,
+    average="macro", zero_division=0
+)
+
+f1_macro_2018_known = f1_score(
+    y_2018_known, y_pred_2018_known,
+    average="macro", zero_division=0
+)
+
+precision_weighted_2018_known = precision_score(
+    y_2018_known, y_pred_2018_known,
+    average="weighted", zero_division=0
+)
+
+recall_weighted_2018_known = recall_score(
+    y_2018_known, y_pred_2018_known,
+    average="weighted", zero_division=0
+)
+
+f1_weighted_2018_known = f1_score(
+    y_2018_known, y_pred_2018_known,
+    average="weighted", zero_division=0
+)
+
+print(f"\nAccuracy:           {accuracy_2018_known * 100:.4f}%")
+print(f"Macro Precision:   {precision_macro_2018_known * 100:.4f}%")
+print(f"Macro Recall:      {recall_macro_2018_known * 100:.4f}%")
+print(f"Macro F1-score:    {f1_macro_2018_known * 100:.4f}%")
+
+print(f"\nWeighted Precision: {precision_weighted_2018_known * 100:.4f}%")
+print(f"Weighted Recall:    {recall_weighted_2018_known * 100:.4f}%")
+print(f"Weighted F1-score:  {f1_weighted_2018_known * 100:.4f}%")
+
+print(f"\nPrediction time: {prediction_time_2018_known:.2f} seconds")
+
+# Classification report across all 14 training classes
+class_names = label_encoder.classes_
+
+print("\nCLASSIFICATION REPORT")
+print(classification_report(
+    y_2018_known,
+    y_pred_2018_known,
+    labels=np.arange(len(class_names)),
+    target_names=class_names,
+    digits=4,
+    zero_division=0
+))
+
+# Confusion matrix
+cm_2018_known = confusion_matrix(
+    y_2018_known,
+    y_pred_2018_known,
+    labels=np.arange(len(class_names))
+)
+
+plt.figure(figsize=(15, 12))
+sns.heatmap(
+    cm_2018_known,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=class_names,
+    yticklabels=class_names
+)
+
+plt.title("LightGBM 66 Features - CICIDS2018 Known Confusion Matrix")
+plt.xlabel("Predicted Label")
+plt.ylabel("Actual Label")
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+print("\nSTEP 9 COMPLETED")
+print("=" * 70)
+
+
+[CELL 9]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 10: Prepare CICIDS2018 Unseen Dataset
+# ============================================================
+
+# Verify all 66 features are available
+missing_features = [
+    col for col in selected_features
+    if col not in cic2018_unseen.columns
+]
+
+if missing_features:
+    raise ValueError(f"Missing features: {missing_features}")
+
+# Extract features in exact CICIDS2017 training order
+X_2018_unseen = cic2018_unseen.loc[:, selected_features].copy()
+
+# Preserve original unseen attack labels
+y_2018_unseen_original = cic2018_unseen["original_label"].copy()
+
+print("=" * 70)
+print("CICIDS2018 UNSEEN DATASET PREPARED")
+print("=" * 70)
+
+print("Feature shape:", X_2018_unseen.shape)
+print("Original label shape:", y_2018_unseen_original.shape)
+print("Number of features:", X_2018_unseen.shape[1])
+
+print("\nFeature order matches:",
+      list(X_2018_unseen.columns) == list(selected_features))
+
+print("\nActual unseen attack distribution:")
+print(y_2018_unseen_original.value_counts())
+
+print("\nTraining classes:", list(label_encoder.classes_))
+print("\nUnseen attack classes:",
+      y_2018_unseen_original.unique().tolist())
+
+print("\nSTEP 10 COMPLETED")
+print("=" * 70)
+
+
+[CELL 11]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 12: Corrected Unseen Attack Confusion Matrix
+# ============================================================
+
+actual_unseen_names = y_2018_unseen_original.astype(str).to_numpy()
+
+predicted_unseen_names = np.asarray(
+    predicted_names_2018_unseen
+).astype(str)
+
+actual_labels = sorted(np.unique(actual_unseen_names))
+predicted_labels = list(label_encoder.classes_)
+
+# Construct 2 x 14 confusion matrix
+cm_unseen = np.zeros(
+    (len(actual_labels), len(predicted_labels)),
+    dtype=int
+)
+
+for i, actual_class in enumerate(actual_labels):
+    for j, predicted_class in enumerate(predicted_labels):
+        cm_unseen[i, j] = np.sum(
+            (actual_unseen_names == actual_class) &
+            (predicted_unseen_names == predicted_class)
+        )
+
+# Plot confusion matrix
+plt.figure(figsize=(16, 5))
+
+sns.heatmap(
+    cm_unseen,
+    annot=True,
+    fmt="d",
+    cmap="Reds",
+    xticklabels=predicted_labels,
+    yticklabels=actual_labels
+)
+
+plt.title("LightGBM: CICIDS2018 Unseen Actual vs Predicted Classes")
+plt.xlabel("Predicted CICIDS2017 Known Class")
+plt.ylabel("Actual CICIDS2018 Unseen Attack")
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
+plt.show()
+
+# Print attack-wise prediction summary
+print("=" * 70)
+print("UNSEEN ATTACK PREDICTION SUMMARY")
+print("=" * 70)
+
+for actual_class in actual_labels:
+    mask = actual_unseen_names == actual_class
+    total = int(mask.sum())
+
+    benign_predictions = int(
+        np.sum(
+            (actual_unseen_names == actual_class) &
+            (predicted_unseen_names == "Benign")
+        )
+    )
+
+    print(f"\nActual attack: {actual_class}")
+    print(f"Total records: {total:,}")
+    print(f"Predicted as Benign: {benign_predictions:,}")
+    print(
+        f"Benign prediction rate: "
+        f"{benign_predictions / total * 100:.4f}%"
+    )
+
+print("\nSTEP 12 COMPLETED")
+print("=" * 70)
+
+====================================================================================================
+MODEL: MLP
+NOTEBOOK: MLP Code for 66 features.ipynb
+TOTAL CELLS: 17
+====================================================================================================
+
+
+[CELL 0]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 1: MLP 66-Feature - Imports and Configuration
+# ============================================================
+
+import os
+import time
+import random
+import numpy as np
+import pandas as pd
+import joblib
+import matplotlib.pyplot as plt
+import seaborn as sns
+import tensorflow as tf
+
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import (
+    Input, Dense, Dropout, BatchNormalization
+)
+from tensorflow.keras.optimizers import Adam
+from tensorflow.keras.callbacks import (
+    EarlyStopping,
+    ReduceLROnPlateau,
+    ModelCheckpoint
+)
+from tensorflow.keras.utils import to_categorical
+
+from sklearn.utils.class_weight import compute_class_weight
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+    confusion_matrix
+)
+
+# Reproducibility
+SEED = 42
+
+os.environ["PYTHONHASHSEED"] = str(SEED)
+
+random.seed(SEED)
+np.random.seed(SEED)
+tf.keras.utils.set_random_seed(SEED)
+
+try:
+    tf.config.experimental.enable_op_determinism()
+except Exception:
+    pass
+
+# Main dataset directory
+BASE_PATH = (
+    r"A:\4th paper completed(25_6_2026)"
+    r"\updated\66 features_models_Datasets code"
+)
+
+DATA_PATH = os.path.join(
+    BASE_PATH,
+    "Dataset for 66 features"
+)
+
+CIC2018_PATH = os.path.join(
+    BASE_PATH,
+    "cic2018 dataset with code"
+)
+
+# Output directory
+OUTPUT_DIR = os.path.join(
+    BASE_PATH,
+    "MLP_66_Features_Results"
+)
+
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+print("=" * 70)
+print("MLP 66-FEATURE INITIALIZATION")
+print("=" * 70)
+
+print("TensorFlow version:", tf.__version__)
+print("NumPy version:", np.__version__)
+print("Pandas version:", pd.__version__)
+print("GPU devices:", tf.config.list_physical_devices("GPU"))
+
+print("\nBase path exists:", os.path.exists(BASE_PATH))
+print("CICIDS2017 data path exists:", os.path.exists(DATA_PATH))
+print("CICIDS2018 data path exists:", os.path.exists(CIC2018_PATH))
+print("Output directory:", OUTPUT_DIR)
+
+print("\nRandom seed:", SEED)
+print("Expected input features: 66")
+print("Expected output classes: 14")
+
+print("\nSTEP 1 COMPLETED")
+print("=" * 70)
+
+
+[CELL 1]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 2: Load CICIDS2017 Scaled 66-Feature Datasets
+# ============================================================
+
+TRAIN_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_Train_66_Scaled.csv"
+)
+
+TEST_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_Test_66_Scaled.csv"
+)
+
+FEATURE_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_Feature_Columns_66.pkl"
+)
+
+ENCODER_PATH = os.path.join(
+    DATA_PATH, "CICIDS2017_LabelEncoder_66.pkl"
+)
+
+# Verify required files
+for path in [TRAIN_PATH, TEST_PATH, FEATURE_PATH, ENCODER_PATH]:
+    print(os.path.basename(path), ":", os.path.exists(path))
+
+if not all(os.path.exists(p) for p in [
+    TRAIN_PATH, TEST_PATH, FEATURE_PATH, ENCODER_PATH
+]):
+    raise FileNotFoundError("One or more required files are missing.")
+
+# Load datasets and artifacts
+train_data = pd.read_csv(TRAIN_PATH)
+test_data = pd.read_csv(TEST_PATH)
+
+selected_features = joblib.load(FEATURE_PATH)
+label_encoder = joblib.load(ENCODER_PATH)
+
+print("\n" + "=" * 70)
+print("CICIDS2017 66-FEATURE DATASETS LOADED")
+print("=" * 70)
+
+print("Training shape:", train_data.shape)
+print("Testing shape:", test_data.shape)
+print("Selected features:", len(selected_features))
+print("Encoder classes:", len(label_encoder.classes_))
+
+print("\nTraining missing values:", train_data.isnull().sum().sum())
+print("Testing missing values:", test_data.isnull().sum().sum())
+
+print("\nTraining label column exists:", "label" in train_data.columns)
+print("Testing label column exists:", "label" in test_data.columns)
+
+print("\nEncoder classes:")
+for i, name in enumerate(label_encoder.classes_):
+    print(f"{i}: {name}")
+
+print("\nSTEP 2 COMPLETED")
+print("=" * 70)
+
+
+[CELL 2]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 3: Prepare MLP 66-Feature Training and Testing Data
+# ============================================================
+
+# Verify feature availability
+missing_train = [
+    col for col in selected_features
+    if col not in train_data.columns
+]
+
+missing_test = [
+    col for col in selected_features
+    if col not in test_data.columns
+]
+
+if missing_train or missing_test:
+    raise ValueError("Required features are missing from the datasets.")
+
+# Extract features in saved order and convert to float32
+X_train = train_data.loc[:, selected_features].to_numpy(
+    dtype=np.float32
+)
+
+X_test = test_data.loc[:, selected_features].to_numpy(
+    dtype=np.float32
+)
+
+# Extract integer labels
+y_train = train_data["label"].to_numpy(dtype=np.int32)
+y_test = test_data["label"].to_numpy(dtype=np.int32)
+
+# Number of output classes
+num_classes = len(label_encoder.classes_)
+
+# One-hot encode training and testing labels
+y_train_cat = to_categorical(
+    y_train, num_classes=num_classes
+)
+
+y_test_cat = to_categorical(
+    y_test, num_classes=num_classes
+)
+
+# Calculate balanced class weights
+class_weights_array = compute_class_weight(
+    class_weight="balanced",
+    classes=np.arange(num_classes),
+    y=y_train
+)
+
+class_weights = {
+    i: weight
+    for i, weight in enumerate(class_weights_array)
+}
+
+print("=" * 70)
+print("MLP 66-FEATURE DATA PREPARATION COMPLETED")
+print("=" * 70)
+
+print("X_train shape:", X_train.shape)
+print("y_train shape:", y_train.shape)
+print("y_train_cat shape:", y_train_cat.shape)
+
+print("\nX_test shape:", X_test.shape)
+print("y_test shape:", y_test.shape)
+print("y_test_cat shape:", y_test_cat.shape)
+
+print("\nNumber of features:", X_train.shape[1])
+print("Number of classes:", num_classes)
+
+print("\nBalanced class weights:")
+for i, weight in class_weights.items():
+    print(f"{label_encoder.classes_[i]}: {weight:.6f}")
+
+print("\nSTEP 3 COMPLETED")
+print("=" * 70)
+
+
+[CELL 3]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 4: Build MLP Model - 66 Features
+# Original 40-feature architecture preserved
+# ============================================================
+
+mlp_model = Sequential([
+
+    Dense(
+        256,
+        activation="relu",
+        input_shape=(66,),
+        name="Dense_256"
+    ),
+
+    BatchNormalization(
+        name="BatchNorm_256"
+    ),
+
+    Dropout(
+        0.30,
+        name="Dropout_256"
+    ),
+
+    Dense(
+        128,
+        activation="relu",
+        name="Dense_128"
+    ),
+
+    BatchNormalization(
+        name="BatchNorm_128"
+    ),
+
+    Dropout(
+        0.30,
+        name="Dropout_128"
+    ),
+
+    Dense(
+        64,
+        activation="relu",
+        name="Dense_64"
+    ),
+
+    Dropout(
+        0.20,
+        name="Dropout_64"
+    ),
+
+    Dense(
+        num_classes,
+        activation="softmax",
+        name="Output_14_Classes"
+    )
+
+])
+
+print("=" * 70)
+print("MLP MODEL ARCHITECTURE CREATED")
+print("=" * 70)
+
+mlp_model.summary()
+
+print("\nInput Shape :", mlp_model.input_shape)
+print("Output Shape:", mlp_model.output_shape)
+
+print("\nTotal Parameters:",
+      mlp_model.count_params())
+
+assert mlp_model.input_shape == (None, 66)
+assert mlp_model.output_shape == (None, 14)
+
+print("\nSTEP 4 COMPLETED SUCCESSFULLY!")
+
+
+[CELL 5]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 6: Configure MLP Training Callbacks
+# ============================================================
+
+checkpoint_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_Features_Best_Model.h5"
+)
+
+early_stopping = EarlyStopping(
+    monitor="val_loss",
+    patience=5,
+    restore_best_weights=True,
+    verbose=1
+)
+
+reduce_lr = ReduceLROnPlateau(
+    monitor="val_loss",
+    factor=0.5,
+    patience=3,
+    min_lr=0.00001,
+    verbose=1
+)
+
+model_checkpoint = ModelCheckpoint(
+    filepath=checkpoint_path,
+    monitor="val_loss",
+    save_best_only=True,
+    verbose=1
+)
+
+callbacks = [
+    early_stopping,
+    reduce_lr,
+    model_checkpoint
+]
+
+print("=" * 70)
+print("MLP TRAINING CALLBACKS CONFIGURED")
+print("=" * 70)
+
+print("Early Stopping : Enabled")
+print("Monitor        : val_loss")
+print("Patience       : 5")
+
+print("\nReduce LR      : Enabled")
+print("Reduction      : 0.5")
+print("Patience       : 3")
+print("Minimum LR     : 0.00001")
+
+print("\nModel Checkpoint:")
+print(checkpoint_path)
+
+print("\nSTEP 6 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 6]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 7: Train MLP 66-Feature Model
+# ============================================================
+
+print("=" * 70)
+print("STARTING MLP MODEL TRAINING")
+print("=" * 70)
+
+start_time = time.time()
+
+history = mlp_model.fit(
+    X_train,
+    y_train_cat,
+
+    epochs=30,
+    batch_size=1024,
+
+    validation_split=0.10,
+
+    class_weight=class_weights,
+
+    callbacks=callbacks,
+
+    shuffle=True,
+    verbose=1
+)
+
+training_time = time.time() - start_time
+
+# Save final model
+final_model_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_Features_Final_Model.h5"
+)
+
+mlp_model.save(final_model_path)
+
+print("\n" + "=" * 70)
+print("MLP TRAINING COMPLETED")
+print("=" * 70)
+
+print(f"Training time: {training_time / 60:.2f} minutes")
+print("Epochs completed:", len(history.history["loss"]))
+print("Best validation loss:",
+      min(history.history["val_loss"]))
+print("Best validation accuracy:",
+      max(history.history["val_accuracy"]))
+
+print("\nBest model checkpoint:")
+print(checkpoint_path)
+
+print("\nFinal model saved:")
+print(final_model_path)
+
+print("\nSTEP 7 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 7]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 8: Evaluate Best MLP Model on CICIDS2017 Test Dataset
+# ============================================================
+
+from tensorflow.keras.models import load_model
+
+# Load best checkpoint
+mlp_model = load_model(checkpoint_path)
+
+print("=" * 70)
+print("BEST MLP MODEL LOADED")
+print("=" * 70)
+
+# Evaluate test dataset
+test_loss, test_accuracy = mlp_model.evaluate(
+    X_test,
+    y_test_cat,
+    batch_size=1024,
+    verbose=1
+)
+
+# Generate predictions
+y_test_prob = mlp_model.predict(
+    X_test,
+    batch_size=1024,
+    verbose=1
+)
+
+y_test_pred = np.argmax(y_test_prob, axis=1)
+
+# Calculate standard metrics
+test_precision_macro = precision_score(
+    y_test, y_test_pred,
+    average="macro",
+    zero_division=0
+)
+
+test_recall_macro = recall_score(
+    y_test, y_test_pred,
+    average="macro",
+    zero_division=0
+)
+
+test_f1_macro = f1_score(
+    y_test, y_test_pred,
+    average="macro",
+    zero_division=0
+)
+
+test_precision_weighted = precision_score(
+    y_test, y_test_pred,
+    average="weighted",
+    zero_division=0
+)
+
+test_recall_weighted = recall_score(
+    y_test, y_test_pred,
+    average="weighted",
+    zero_division=0
+)
+
+test_f1_weighted = f1_score(
+    y_test, y_test_pred,
+    average="weighted",
+    zero_division=0
+)
+
+print("\n" + "=" * 70)
+print("CICIDS2017 TEST RESULTS - MLP 66 FEATURES")
+print("=" * 70)
+
+print(f"Test Loss:              {test_loss:.6f}")
+print(f"Accuracy:               {test_accuracy * 100:.4f}%")
+print(f"Macro Precision:        {test_precision_macro * 100:.4f}%")
+print(f"Macro Recall:           {test_recall_macro * 100:.4f}%")
+print(f"Macro F1-score:         {test_f1_macro * 100:.4f}%")
+print(f"Weighted Precision:     {test_precision_weighted * 100:.4f}%")
+print(f"Weighted Recall:        {test_recall_weighted * 100:.4f}%")
+print(f"Weighted F1-score:      {test_f1_weighted * 100:.4f}%")
+
+print("\nCLASSIFICATION REPORT")
+print("=" * 70)
+
+print(classification_report(
+    y_test,
+    y_test_pred,
+    labels=np.arange(num_classes),
+    target_names=label_encoder.classes_,
+    digits=4,
+    zero_division=0
+))
+
+print("\nSTEP 8 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 8]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 9: CICIDS2017 Confusion Matrix and Training History
+# ============================================================
+
+# Generate confusion matrix
+cm = confusion_matrix(
+    y_test,
+    y_test_pred,
+    labels=np.arange(num_classes)
+)
+
+plt.figure(figsize=(15, 12))
+
+sns.heatmap(
+    cm,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=label_encoder.classes_,
+    yticklabels=label_encoder.classes_
+)
+
+plt.title("MLP 66 Features - CICIDS2017 Test Confusion Matrix")
+plt.xlabel("Predicted Label")
+plt.ylabel("Actual Label")
+plt.xticks(rotation=90)
+plt.yticks(rotation=0)
+plt.tight_layout()
+
+cm_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_CICIDS2017_Confusion_Matrix.png"
+)
+
+plt.savefig(cm_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+# Training and validation accuracy
+plt.figure(figsize=(10, 6))
+
+plt.plot(history.history["accuracy"], label="Training Accuracy")
+plt.plot(history.history["val_accuracy"], label="Validation Accuracy")
+
+plt.title("MLP 66 Features - Training and Validation Accuracy")
+plt.xlabel("Epoch")
+plt.ylabel("Accuracy")
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+
+accuracy_plot_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_Training_Validation_Accuracy.png"
+)
+
+plt.savefig(accuracy_plot_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+# Training and validation loss
+plt.figure(figsize=(10, 6))
+
+plt.plot(history.history["loss"], label="Training Loss")
+plt.plot(history.history["val_loss"], label="Validation Loss")
+
+plt.title("MLP 66 Features - Training and Validation Loss")
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+
+loss_plot_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_Training_Validation_Loss.png"
+)
+
+plt.savefig(loss_plot_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+print("=" * 70)
+print("MLP EVALUATION PLOTS SAVED")
+print("=" * 70)
+
+print("Confusion matrix:", cm_path)
+print("Accuracy plot:", accuracy_plot_path)
+print("Loss plot:", loss_plot_path)
+
+print("\nSTEP 9 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 9]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 10: Load CICIDS2018 Known 66-Feature Dataset
+# ============================================================
+
+KNOWN_PATH = os.path.join(
+    CIC2018_PATH,
+    "CICIDS2018_Known_66_Scaled.csv"
+)
+
+if not os.path.exists(KNOWN_PATH):
+    raise FileNotFoundError(KNOWN_PATH)
+
+# Load CICIDS2018 Known dataset
+cic2018_known = pd.read_csv(KNOWN_PATH)
+
+# Verify required columns
+missing_features = [
+    col for col in selected_features
+    if col not in cic2018_known.columns
+]
+
+if missing_features:
+    raise ValueError(
+        f"Missing CICIDS2018 features: {missing_features}"
+    )
+
+if "label" not in cic2018_known.columns:
+    raise ValueError("The label column is missing.")
+
+# Prepare features and labels
+X_2018_known = cic2018_known.loc[
+    :, selected_features
+].to_numpy(dtype=np.float32)
+
+y_2018_known = cic2018_known["label"].to_numpy(
+    dtype=np.int32
+)
+
+# Verify label range
+if not np.isin(
+    np.unique(y_2018_known),
+    np.arange(num_classes)
+).all():
+    raise ValueError("CICIDS2018 labels are incompatible with the encoder.")
+
+print("=" * 70)
+print("CICIDS2018 KNOWN DATASET LOADED")
+print("=" * 70)
+
+print("Dataset shape:", cic2018_known.shape)
+print("Feature shape:", X_2018_known.shape)
+print("Label shape:", y_2018_known.shape)
+print("Number of features:", X_2018_known.shape[1])
+print("Number of represented classes:", len(np.unique(y_2018_known)))
+
+print("\nActual label distribution:")
+for label_id, count in zip(
+    *np.unique(y_2018_known, return_counts=True)
+):
+    print(
+        f"{label_encoder.classes_[label_id]}: {count:,}"
+    )
+
+print("\nMissing values:", cic2018_known.isnull().sum().sum())
+
+print("\nSTEP 10 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 10]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 11: Evaluate MLP on CICIDS2018 Known Dataset
+# ============================================================
+
+print("=" * 70)
+print("MLP - CICIDS2018 KNOWN EVALUATION")
+print("=" * 70)
+
+# Generate predictions
+y_2018_known_prob = mlp_model.predict(
+    X_2018_known,
+    batch_size=1024,
+    verbose=1
+)
+
+y_2018_known_pred = np.argmax(
+    y_2018_known_prob,
+    axis=1
+)
+
+# Calculate standard metrics
+known_accuracy = accuracy_score(
+    y_2018_known,
+    y_2018_known_pred
+)
+
+known_precision_macro = precision_score(
+    y_2018_known,
+    y_2018_known_pred,
+    average="macro",
+    zero_division=0
+)
+
+known_recall_macro = recall_score(
+    y_2018_known,
+    y_2018_known_pred,
+    average="macro",
+    zero_division=0
+)
+
+known_f1_macro = f1_score(
+    y_2018_known,
+    y_2018_known_pred,
+    average="macro",
+    zero_division=0
+)
+
+known_precision_weighted = precision_score(
+    y_2018_known,
+    y_2018_known_pred,
+    average="weighted",
+    zero_division=0
+)
+
+known_recall_weighted = recall_score(
+    y_2018_known,
+    y_2018_known_pred,
+    average="weighted",
+    zero_division=0
+)
+
+known_f1_weighted = f1_score(
+    y_2018_known,
+    y_2018_known_pred,
+    average="weighted",
+    zero_division=0
+)
+
+print("\n" + "=" * 70)
+print("CICIDS2018 KNOWN RESULTS - MLP 66 FEATURES")
+print("=" * 70)
+
+print(f"Accuracy:               {known_accuracy * 100:.4f}%")
+print(f"Macro Precision:        {known_precision_macro * 100:.4f}%")
+print(f"Macro Recall:           {known_recall_macro * 100:.4f}%")
+print(f"Macro F1-score:         {known_f1_macro * 100:.4f}%")
+print(f"Weighted Precision:     {known_precision_weighted * 100:.4f}%")
+print(f"Weighted Recall:        {known_recall_weighted * 100:.4f}%")
+print(f"Weighted F1-score:      {known_f1_weighted * 100:.4f}%")
+
+print("\nCLASSIFICATION REPORT")
+print("=" * 70)
+
+print(classification_report(
+    y_2018_known,
+    y_2018_known_pred,
+    labels=np.arange(num_classes),
+    target_names=label_encoder.classes_,
+    digits=4,
+    zero_division=0
+))
+
+print("\nSTEP 11 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 11]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 12: CICIDS2018 Known Confusion Matrix and Save Results
+# ============================================================
+
+# Generate 14-class confusion matrix
+cm_2018_known = confusion_matrix(
+    y_2018_known,
+    y_2018_known_pred,
+    labels=np.arange(num_classes)
+)
+
+# Plot confusion matrix
+plt.figure(figsize=(15, 12))
+
+sns.heatmap(
+    cm_2018_known,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=label_encoder.classes_,
+    yticklabels=label_encoder.classes_
+)
+
+plt.title("MLP 66 Features - CICIDS2018 Known Confusion Matrix")
+plt.xlabel("Predicted Label")
+plt.ylabel("Actual Label")
+plt.xticks(rotation=90)
+plt.yticks(rotation=0)
+plt.tight_layout()
+
+known_cm_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_CICIDS2018_Known_Confusion_Matrix.png"
+)
+
+plt.savefig(
+    known_cm_path,
+    dpi=300,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+# Save confusion matrix as CSV
+known_cm_csv = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_CICIDS2018_Known_Confusion_Matrix.csv"
+)
+
+pd.DataFrame(
+    cm_2018_known,
+    index=label_encoder.classes_,
+    columns=label_encoder.classes_
+).to_csv(known_cm_csv)
+
+# Save evaluation metrics
+known_results = pd.DataFrame([{
+    "Dataset": "CICIDS2018_Known",
+    "Accuracy": known_accuracy,
+    "Macro_Precision": known_precision_macro,
+    "Macro_Recall": known_recall_macro,
+    "Macro_F1": known_f1_macro,
+    "Weighted_Precision": known_precision_weighted,
+    "Weighted_Recall": known_recall_weighted,
+    "Weighted_F1": known_f1_weighted
+}])
+
+known_results_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_CICIDS2018_Known_Evaluation_Results.csv"
+)
+
+known_results.to_csv(known_results_path, index=False)
+
+print("=" * 70)
+print("CICIDS2018 KNOWN RESULTS SAVED")
+print("=" * 70)
+
+print("Confusion matrix image:", known_cm_path)
+print("Confusion matrix CSV:", known_cm_csv)
+print("Evaluation metrics CSV:", known_results_path)
+
+print("\nSTEP 12 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 13]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 14: MLP Predictions on CICIDS2018 Unseen Dataset
+# ============================================================
+
+print("=" * 70)
+print("MLP - CICIDS2018 UNSEEN ATTACK PREDICTIONS")
+print("=" * 70)
+
+# Generate probability predictions
+y_2018_unseen_prob = mlp_model.predict(
+    X_2018_unseen,
+    batch_size=1024,
+    verbose=1
+)
+
+# Predicted known classes
+y_2018_unseen_pred = np.argmax(
+    y_2018_unseen_prob,
+    axis=1
+)
+
+# Maximum softmax confidence
+y_2018_unseen_confidence = np.max(
+    y_2018_unseen_prob,
+    axis=1
+)
+
+# Convert predicted class IDs to names
+predicted_class_names = label_encoder.inverse_transform(
+    y_2018_unseen_pred
+)
+
+# Prediction distribution
+print("\nPREDICTED CLASS DISTRIBUTION")
+print("=" * 70)
+
+unique_predictions, prediction_counts = np.unique(
+    predicted_class_names,
+    return_counts=True
+)
+
+for class_name, count in zip(
+    unique_predictions,
+    prediction_counts
+):
+    percentage = count / len(y_2018_unseen_pred) * 100
+    print(
+        f"{class_name}: {count:,} ({percentage:.2f}%)"
+    )
+
+# Confidence summary
+print("\nPREDICTION CONFIDENCE SUMMARY")
+print("=" * 70)
+
+print(
+    f"Mean confidence:   "
+    f"{np.mean(y_2018_unseen_confidence) * 100:.4f}%"
+)
+
+print(
+    f"Median confidence: "
+    f"{np.median(y_2018_unseen_confidence) * 100:.4f}%"
+)
+
+print(
+    f"Minimum confidence:"
+    f" {np.min(y_2018_unseen_confidence) * 100:.4f}%"
+)
+
+print(
+    f"Maximum confidence:"
+    f" {np.max(y_2018_unseen_confidence) * 100:.4f}%"
+)
+
+print("\nActual unseen attack vs predicted known class:")
+
+unseen_prediction_summary = pd.crosstab(
+    pd.Series(y_2018_unseen_original, name="Actual_Unseen_Attack"),
+    pd.Series(predicted_class_names, name="Predicted_Known_Class")
+)
+
+print(unseen_prediction_summary)
+
+print("\nIMPORTANT:")
+print(
+    "These are closed-set predictions. High softmax confidence "
+    "does not establish zero-day attack detection."
+)
+
+print("\nSTEP 14 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 14]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 15: CICIDS2018 UNSEEN CONFUSION MATRIX
+# ============================================================
+
+# Create confusion matrix using actual unseen attack names
+# and all 14 known predicted classes.
+unseen_class_names = ["DDoS_HOIC", "Infiltration"]
+known_class_names = list(label_encoder.classes_)
+
+cm_unseen = pd.crosstab(
+    pd.Categorical(
+        y_2018_unseen_original,
+        categories=unseen_class_names
+    ),
+    pd.Categorical(
+        predicted_class_names,
+        categories=known_class_names
+    ),
+    rownames=["Actual Unseen Attack"],
+    colnames=["Predicted Known Class"],
+    dropna=False
+)
+
+# Save confusion matrix CSV
+cm_unseen_csv_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_CICIDS2018_Unseen_Confusion_Matrix.csv"
+)
+
+cm_unseen.to_csv(cm_unseen_csv_path)
+
+# Plot confusion matrix
+plt.figure(figsize=(18, 5))
+
+sns.heatmap(
+    cm_unseen,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    linewidths=0.5,
+    cbar=True
+)
+
+plt.title(
+    "MLP - CICIDS2018 Unseen Attacks Confusion Matrix",
+    fontsize=14,
+    fontweight="bold"
+)
+
+plt.xlabel("Predicted CICIDS2017 Known Classes")
+plt.ylabel("Actual CICIDS2018 Unseen Attacks")
+
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+
+plt.tight_layout()
+
+cm_unseen_image_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_CICIDS2018_Unseen_Confusion_Matrix.png"
+)
+
+plt.savefig(
+    cm_unseen_image_path,
+    dpi=300,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+print("=" * 70)
+print("CICIDS2018 UNSEEN CONFUSION MATRIX SAVED")
+print("=" * 70)
+
+print("Confusion matrix CSV:", cm_unseen_csv_path)
+print("Confusion matrix image:", cm_unseen_image_path)
+
+print("\nSTEP 15 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+
+[CELL 16]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 17: SAVE CICIDS2018 UNSEEN PREDICTIONS
+# ============================================================
+
+unseen_predictions_df = pd.DataFrame({
+    "Actual_Unseen_Attack": y_2018_unseen_original,
+    "Predicted_Known_Class": predicted_class_names,
+    "Predicted_Class_ID": y_2018_unseen_pred,
+    "Maximum_Softmax_Confidence": y_2018_unseen_confidence,
+    "Confidence_Percentage": y_2018_unseen_confidence * 100
+})
+
+# Preserve source file information when available
+if "source_file" in cic2018_unseen.columns:
+    unseen_predictions_df.insert(
+        0,
+        "Source_File",
+        cic2018_unseen["source_file"].to_numpy()
+    )
+
+# Save predictions
+unseen_predictions_path = os.path.join(
+    OUTPUT_DIR,
+    "MLP_66_CICIDS2018_Unseen_Predictions.csv"
+)
+
+unseen_predictions_df.to_csv(
+    unseen_predictions_path,
+    index=False
+)
+
+print("=" * 70)
+print("CICIDS2018 UNSEEN PREDICTIONS SAVED")
+print("=" * 70)
+
+print("Predictions CSV:", unseen_predictions_path)
+print("Total predictions:", len(unseen_predictions_df))
+
+print("\nFirst five predictions:")
+print(unseen_predictions_df.head().to_string(index=False))
+
+print("\nSTEP 17 COMPLETED SUCCESSFULLY!")
+print("=" * 70)
+
+====================================================================================================
+MODEL: Transformer
+NOTEBOOK: Transfermor model Code for 66 features.ipynb
+TOTAL CELLS: 19
+====================================================================================================
+
+
+[CELL 0]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 1 : Import Libraries and Configure Environment
+# ============================================================
+
+print("=" * 70)
+print("STEP 1 : Importing Libraries and Configuring Environment")
+print("=" * 70)
+
+# ------------------------------------------------------------
+# 1.1 : Import Standard Libraries
+# ------------------------------------------------------------
+
+import os
+import gc
+import time
+import random
+import warnings
+
+import numpy as np
+import pandas as pd
+import joblib
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+warnings.filterwarnings("ignore")
+
+# ------------------------------------------------------------
+# 1.2 : Import TensorFlow and Keras
+# ------------------------------------------------------------
+
+import tensorflow as tf
+
+from tensorflow.keras import backend as K
+
+from tensorflow.keras.models import Model, load_model
+
+from tensorflow.keras.layers import (
+    Input,
+    Dense,
+    Dropout,
+    LayerNormalization,
+    MultiHeadAttention,
+    GlobalAveragePooling1D,
+    Embedding,
+    Add
+)
+
+from tensorflow.keras.optimizers import Adam
+
+from tensorflow.keras.callbacks import (
+    EarlyStopping,
+    ReduceLROnPlateau,
+    ModelCheckpoint
+)
+
+from tensorflow.keras.utils import to_categorical
+
+# ------------------------------------------------------------
+# 1.3 : Import Scikit-learn Libraries
+# ------------------------------------------------------------
+
+from sklearn.model_selection import train_test_split
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+    confusion_matrix
+)
+
+# ------------------------------------------------------------
+# 1.4 : Configure Reproducibility
+# ------------------------------------------------------------
+
+SEED = 42
+
+os.environ["PYTHONHASHSEED"] = str(SEED)
+
+random.seed(SEED)
+np.random.seed(SEED)
+tf.random.set_seed(SEED)
+
+tf.keras.utils.set_random_seed(SEED)
+
+try:
+    tf.config.experimental.enable_op_determinism()
+    print("\nTensorFlow Determinism: Enabled")
+except Exception:
+    print("\nTensorFlow Determinism: Could not be enabled")
+
+# ------------------------------------------------------------
+# 1.5 : Configure Dataset and Output Paths
+# ------------------------------------------------------------
+
+BASE_PATH = (
+    r"A:\4th paper completed(25_6_2026)\updated"
+    r"\66 features_models_Datasets code"
+)
+
+DATA_PATH = os.path.join(
+    BASE_PATH,
+    "Dataset for 66 features"
+)
+
+CIC2018_PATH = os.path.join(
+    BASE_PATH,
+    "cic2018 dataset with code"
+)
+
+OUTPUT_DIR = os.path.join(
+    BASE_PATH,
+    "Transformer_66_Features_Results"
+)
+
+os.makedirs(
+    OUTPUT_DIR,
+    exist_ok=True
+)
+
+# ------------------------------------------------------------
+# 1.6 : Display Environment Information
+# ------------------------------------------------------------
+
+print("\nPython Environment Configuration")
+print("-" * 70)
+
+print("TensorFlow Version :", tf.__version__)
+print("NumPy Version      :", np.__version__)
+print("Pandas Version     :", pd.__version__)
+
+print("\nRandom Seed        :", SEED)
+
+print("\nGPU Devices")
+print(tf.config.list_physical_devices("GPU"))
+
+print("\nCPU Devices")
+print(tf.config.list_physical_devices("CPU"))
+
+print("\nDataset and Output Directories")
+print("-" * 70)
+
+print("BASE_PATH   :", BASE_PATH)
+print("DATA_PATH   :", DATA_PATH)
+print("CIC2018_PATH:", CIC2018_PATH)
+print("OUTPUT_DIR  :", OUTPUT_DIR)
+
+print("\nOutput Directory Exists:",
+      os.path.exists(OUTPUT_DIR))
+
+print("\nAll Required Libraries Imported Successfully!")
+
+print("=" * 70)
+print("STEP 1 COMPLETED SUCCESSFULLY")
+print("=" * 70)
+
+
+[CELL 1]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 2 : Define Dataset Paths and Verify Input Files
+# ============================================================
+
+print("=" * 75)
+print("STEP 2 : Defining Dataset Paths and Verifying Input Files")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 2.1 : CICIDS2017 Dataset Paths
+# ------------------------------------------------------------
+
+TRAIN_FILE = os.path.join(
+    DATA_PATH,
+    "CICIDS2017_Train_66_Scaled.csv"
+)
+
+TEST_FILE = os.path.join(
+    DATA_PATH,
+    "CICIDS2017_Test_66_Scaled.csv"
+)
+
+FEATURE_FILE = os.path.join(
+    DATA_PATH,
+    "CICIDS2017_Feature_Columns_66.pkl"
+)
+
+ENCODER_FILE = os.path.join(
+    DATA_PATH,
+    "CICIDS2017_LabelEncoder_66.pkl"
+)
+
+# ------------------------------------------------------------
+# 2.2 : CICIDS2018 Dataset Paths
+# ------------------------------------------------------------
+
+KNOWN_FILE = os.path.join(
+    CIC2018_PATH,
+    "CICIDS2018_Known_66_Scaled.csv"
+)
+
+UNSEEN_FILE = os.path.join(
+    CIC2018_PATH,
+    "CICIDS2018_Unseen_66_Scaled.csv"
+)
+
+# ------------------------------------------------------------
+# 2.3 : Display All Dataset Paths
+# ------------------------------------------------------------
+
+dataset_files = {
+    "CICIDS2017 Training Dataset": TRAIN_FILE,
+    "CICIDS2017 Testing Dataset": TEST_FILE,
+    "CICIDS2017 Feature Columns": FEATURE_FILE,
+    "CICIDS2017 Label Encoder": ENCODER_FILE,
+    "CICIDS2018 Known Dataset": KNOWN_FILE,
+    "CICIDS2018 Unseen Dataset": UNSEEN_FILE
+}
+
+print("\nDATASET FILE VERIFICATION")
+print("-" * 75)
+
+all_files_exist = True
+
+for file_description, file_path in dataset_files.items():
+
+    file_exists = os.path.isfile(file_path)
+
+    status = "FOUND" if file_exists else "NOT FOUND"
+
+    print(f"\n{file_description}")
+    print("Path   :", file_path)
+    print("Status :", status)
+
+    if not file_exists:
+        all_files_exist = False
+
+# ------------------------------------------------------------
+# 2.4 : Verify Dataset Directories
+# ------------------------------------------------------------
+
+print("\nDIRECTORY VERIFICATION")
+print("-" * 75)
+
+print("CICIDS2017 Directory Exists:",
+      os.path.isdir(DATA_PATH))
+
+print("CICIDS2018 Directory Exists:",
+      os.path.isdir(CIC2018_PATH))
+
+print("Transformer Output Directory Exists:",
+      os.path.isdir(OUTPUT_DIR))
+
+# ------------------------------------------------------------
+# 2.5 : Final Verification
+# ------------------------------------------------------------
+
+print("\nFINAL VERIFICATION")
+print("-" * 75)
+
+if all_files_exist:
+
+    print("All six required dataset and supporting files were found.")
+
+else:
+
+    missing_files = [
+        description
+        for description, path in dataset_files.items()
+        if not os.path.isfile(path)
+    ]
+
+    print("Missing Files:")
+    for file_description in missing_files:
+        print(" -", file_description)
+
+    raise FileNotFoundError(
+        "One or more required files are missing. "
+        "Please verify the dataset paths before continuing."
+    )
+
+assert os.path.isdir(OUTPUT_DIR), (
+    "Transformer output directory is missing."
+)
+
+print("\nAll paths and required files verified successfully.")
+
+print("=" * 75)
+print("STEP 2 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 2]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 3 : Diagnose Label Encoder and Dataset Label Mismatch
+# ============================================================
+
+print("=" * 75)
+print("STEP 3 : Diagnosing Label Encoder Compatibility")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 3.1 : Display Label Data Types
+# ------------------------------------------------------------
+
+print("\n[1] Label Data Types")
+print("-" * 75)
+
+print("Training label dtype:", train_df["label"].dtype)
+print("Testing label dtype :", test_df["label"].dtype)
+
+print("Encoder class dtype :", label_encoder.classes_.dtype)
+
+# ------------------------------------------------------------
+# 3.2 : Display Actual Dataset Labels
+# ------------------------------------------------------------
+
+print("\n[2] Unique Training Labels")
+print("-" * 75)
+
+train_labels = train_df["label"].unique()
+
+for i, value in enumerate(train_labels):
+    print(f"{i + 1:2d}. {repr(value)} | Type: {type(value).__name__}")
+
+print("\n[3] Unique Testing Labels")
+print("-" * 75)
+
+test_labels = test_df["label"].unique()
+
+for i, value in enumerate(test_labels):
+    print(f"{i + 1:2d}. {repr(value)} | Type: {type(value).__name__}")
+
+# ------------------------------------------------------------
+# 3.3 : Display Saved Encoder Classes
+# ------------------------------------------------------------
+
+print("\n[4] Saved Label Encoder Classes")
+print("-" * 75)
+
+for i, value in enumerate(label_encoder.classes_):
+    print(f"{i:2d}. {repr(value)} | Type: {type(value).__name__}")
+
+# ------------------------------------------------------------
+# 3.4 : Identify Mismatched Labels
+# ------------------------------------------------------------
+
+print("\n[5] Training Label Mismatches")
+print("-" * 75)
+
+encoder_classes = set(label_encoder.classes_)
+
+train_mismatches = [
+    value for value in train_labels
+    if value not in encoder_classes
+]
+
+print("Mismatched Training Labels:", train_mismatches)
+
+print("\n[6] Testing Label Mismatches")
+print("-" * 75)
+
+test_mismatches = [
+    value for value in test_labels
+    if value not in encoder_classes
+]
+
+print("Mismatched Testing Labels:", test_mismatches)
+
+# ------------------------------------------------------------
+# 3.5 : Compare String Representations
+# ------------------------------------------------------------
+
+print("\n[7] String-Based Label Comparison")
+print("-" * 75)
+
+encoder_strings = {
+    str(value).strip() for value in label_encoder.classes_
+}
+
+train_string_mismatches = [
+    value for value in train_labels
+    if str(value).strip() not in encoder_strings
+]
+
+test_string_mismatches = [
+    value for value in test_labels
+    if str(value).strip() not in encoder_strings
+]
+
+print("Training String Mismatches:", train_string_mismatches)
+print("Testing String Mismatches :", test_string_mismatches)
+
+# ------------------------------------------------------------
+# 3.6 : Display Label Frequencies
+# ------------------------------------------------------------
+
+print("\n[8] Training Label Frequencies")
+print("-" * 75)
+
+print(train_df["label"].value_counts(dropna=False).to_string())
+
+print("\n[9] Testing Label Frequencies")
+print("-" * 75)
+
+print(test_df["label"].value_counts(dropna=False).to_string())
+
+print("\n" + "=" * 75)
+print("LABEL DIAGNOSTIC COMPLETED")
+print("No dataset values or encoder mappings were modified.")
+print("=" * 75)
+
+
+[CELL 3]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 3 : Final Verification of Integer-Encoded Labels
+# ============================================================
+
+print("=" * 75)
+print("STEP 3 : Verifying Integer-Encoded CICIDS2017 Labels")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 3.1 : Define Target Column and Class Information
+# ------------------------------------------------------------
+
+LABEL_COLUMN = "label"
+
+NUM_CLASSES = len(label_encoder.classes_)
+
+CLASS_NAMES = list(label_encoder.classes_)
+
+print("\n[1] Label Configuration")
+print("-" * 75)
+
+print("Target Column :", LABEL_COLUMN)
+print("Number of Classes:", NUM_CLASSES)
+
+# ------------------------------------------------------------
+# 3.2 : Verify Integer Label Types
+# ------------------------------------------------------------
+
+print("\n[2] Label Data Type Verification")
+print("-" * 75)
+
+assert pd.api.types.is_integer_dtype(train_df[LABEL_COLUMN])
+assert pd.api.types.is_integer_dtype(test_df[LABEL_COLUMN])
+
+print("Training Labels:", train_df[LABEL_COLUMN].dtype)
+print("Testing Labels :", test_df[LABEL_COLUMN].dtype)
+
+# ------------------------------------------------------------
+# 3.3 : Verify Valid Class ID Range
+# ------------------------------------------------------------
+
+print("\n[3] Class ID Range Verification")
+print("-" * 75)
+
+train_class_ids = set(train_df[LABEL_COLUMN].unique())
+test_class_ids = set(test_df[LABEL_COLUMN].unique())
+
+valid_class_ids = set(range(NUM_CLASSES))
+
+print("Valid Class IDs:", sorted(valid_class_ids))
+print("Training IDs   :", sorted(train_class_ids))
+print("Testing IDs    :", sorted(test_class_ids))
+
+assert train_class_ids.issubset(valid_class_ids)
+assert test_class_ids.issubset(valid_class_ids)
+
+# ------------------------------------------------------------
+# 3.4 : Verify Class ID and Class Name Mapping
+# ------------------------------------------------------------
+
+print("\n[4] Class ID to Class Name Mapping")
+print("-" * 75)
+
+for class_id, class_name in enumerate(CLASS_NAMES):
+    print(f"{class_id:2d} -> {class_name}")
+
+# ------------------------------------------------------------
+# 3.5 : Verify Every Class Is Represented
+# ------------------------------------------------------------
+
+print("\n[5] Class Representation")
+print("-" * 75)
+
+print("Training Classes:", len(train_class_ids))
+print("Testing Classes :", len(test_class_ids))
+
+assert train_class_ids == valid_class_ids
+assert test_class_ids == valid_class_ids
+
+print("All 14 classes are present in both datasets.")
+
+# ------------------------------------------------------------
+# 3.6 : Verify Dataset Dimensions
+# ------------------------------------------------------------
+
+print("\n[6] Dataset Dimension Verification")
+print("-" * 75)
+
+print("Training Dataset:", train_df.shape)
+print("Testing Dataset :", test_df.shape)
+
+assert train_df.shape == (1948553, 67)
+assert test_df.shape == (487139, 67)
+
+# ------------------------------------------------------------
+# 3.7 : Final Verification
+# ------------------------------------------------------------
+
+print("\n[7] Final Verification")
+print("-" * 75)
+
+print("66 Features             : VERIFIED")
+print("14 Integer Class IDs    : VERIFIED")
+print("Class ID Mapping        : VERIFIED")
+print("Training Dataset        : VERIFIED")
+print("Testing Dataset         : VERIFIED")
+print("Original Labels Preserved: YES")
+
+print("\nCICIDS2017 datasets are ready for Transformer preprocessing.")
+
+print("=" * 75)
+print("STEP 3 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 4]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 4 : Prepare Transformer Input Data
+# ============================================================
+
+print("=" * 75)
+print("STEP 4 : Preparing CICIDS2017 Data for Transformer Training")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 4.1 : Extract Features and Integer Labels
+# ------------------------------------------------------------
+
+print("\n[1] Extracting Features and Labels")
+print("-" * 75)
+
+X = train_df[selected_features].to_numpy(dtype=np.float32)
+y = train_df[LABEL_COLUMN].to_numpy(dtype=np.int32)
+
+X_test = test_df[selected_features].to_numpy(dtype=np.float32)
+y_test = test_df[LABEL_COLUMN].to_numpy(dtype=np.int32)
+
+print("Training Features Shape:", X.shape)
+print("Training Labels Shape  :", y.shape)
+
+print("Testing Features Shape :", X_test.shape)
+print("Testing Labels Shape   :", y_test.shape)
+
+# ------------------------------------------------------------
+# 4.2 : Verify Feature Dimensions and Data Types
+# ------------------------------------------------------------
+
+print("\n[2] Feature Dimension and Data Type Verification")
+print("-" * 75)
+
+NUM_FEATURES = len(selected_features)
+
+assert X.shape[1] == NUM_FEATURES == 66
+assert X_test.shape[1] == NUM_FEATURES
+assert X.dtype == np.float32
+assert X_test.dtype == np.float32
+
+print("Number of Features:", NUM_FEATURES)
+print("Training Data Type:", X.dtype)
+print("Testing Data Type :", X_test.dtype)
+
+print("Training Minimum:", np.min(X))
+print("Training Maximum:", np.max(X))
+
+# ------------------------------------------------------------
+# 4.3 : Verify Labels
+# ------------------------------------------------------------
+
+print("\n[3] Integer Label Verification")
+print("-" * 75)
+
+assert y.dtype == np.int32
+assert y_test.dtype == np.int32
+
+assert np.all((y >= 0) & (y < NUM_CLASSES))
+assert np.all((y_test >= 0) & (y_test < NUM_CLASSES))
+
+print("Training Label Range:", y.min(), "to", y.max())
+print("Testing Label Range :", y_test.min(), "to", y_test.max())
+
+# ------------------------------------------------------------
+# 4.4 : Stratified Training and Validation Split
+# ------------------------------------------------------------
+
+print("\n[4] Creating Stratified Training/Validation Split")
+print("-" * 75)
+
+X_train, X_val, y_train, y_val = train_test_split(
+    X,
+    y,
+    test_size=0.10,
+    random_state=SEED,
+    stratify=y,
+    shuffle=True
+)
+
+print("Training Split Shape  :", X_train.shape)
+print("Validation Split Shape:", X_val.shape)
+
+print("Training Labels Shape :", y_train.shape)
+print("Validation Labels Shape:", y_val.shape)
+
+# ------------------------------------------------------------
+# 4.5 : Convert Labels to One-Hot Encoding
+# ------------------------------------------------------------
+
+print("\n[5] Converting Labels to One-Hot Encoding")
+print("-" * 75)
+
+y_train_cat = to_categorical(y_train, num_classes=NUM_CLASSES)
+y_val_cat = to_categorical(y_val, num_classes=NUM_CLASSES)
+y_test_cat = to_categorical(y_test, num_classes=NUM_CLASSES)
+
+print("Training One-Hot Shape  :", y_train_cat.shape)
+print("Validation One-Hot Shape:", y_val_cat.shape)
+print("Testing One-Hot Shape   :", y_test_cat.shape)
+
+# ------------------------------------------------------------
+# 4.6 : Reshape Features for Transformer Input
+# ------------------------------------------------------------
+
+print("\n[6] Reshaping Features for Transformer")
+print("-" * 75)
+
+X_train = X_train.reshape(-1, NUM_FEATURES, 1)
+X_val = X_val.reshape(-1, NUM_FEATURES, 1)
+X_test = X_test.reshape(-1, NUM_FEATURES, 1)
+
+print("Transformer Training Input :", X_train.shape)
+print("Transformer Validation Input:", X_val.shape)
+print("Transformer Testing Input  :", X_test.shape)
+
+# ------------------------------------------------------------
+# 4.7 : Verify Class Distribution After Split
+# ------------------------------------------------------------
+
+print("\n[7] Stratified Split Class Distribution")
+print("-" * 75)
+
+print("Class Name".ljust(25),
+      "Training".rjust(12),
+      "Validation".rjust(12))
+
+for class_id, class_name in enumerate(CLASS_NAMES):
+
+    train_count = np.sum(y_train == class_id)
+    val_count = np.sum(y_val == class_id)
+
+    print(
+        class_name.ljust(25),
+        str(train_count).rjust(12),
+        str(val_count).rjust(12)
+    )
+
+# ------------------------------------------------------------
+# 4.8 : Verify One-Hot Encoding
+# ------------------------------------------------------------
+
+print("\n[8] One-Hot Encoding Verification")
+print("-" * 75)
+
+assert np.all(np.sum(y_train_cat, axis=1) == 1)
+assert np.all(np.sum(y_val_cat, axis=1) == 1)
+assert np.all(np.sum(y_test_cat, axis=1) == 1)
+
+assert y_train_cat.shape[1] == NUM_CLASSES
+assert y_val_cat.shape[1] == NUM_CLASSES
+assert y_test_cat.shape[1] == NUM_CLASSES
+
+print("Training One-Hot Encoding  : VERIFIED")
+print("Validation One-Hot Encoding: VERIFIED")
+print("Testing One-Hot Encoding   : VERIFIED")
+
+# ------------------------------------------------------------
+# 4.9 : Final Input Verification
+# ------------------------------------------------------------
+
+print("\n[9] Final Transformer Input Verification")
+print("-" * 75)
+
+assert X_train.shape[1:] == (66, 1)
+assert X_val.shape[1:] == (66, 1)
+assert X_test.shape[1:] == (66, 1)
+
+assert X_train.shape[0] == len(y_train_cat)
+assert X_val.shape[0] == len(y_val_cat)
+assert X_test.shape[0] == len(y_test_cat)
+
+print("Input Feature Shape :", (66, 1))
+print("Number of Classes   :", NUM_CLASSES)
+print("Training Samples    :", len(X_train))
+print("Validation Samples  :", len(X_val))
+print("Testing Samples     :", len(X_test))
+
+print("\nAll Transformer input arrays are ready.")
+print("=" * 75)
+print("STEP 4 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 5]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 5 : Correct Transformer Architecture and Verify Shapes
+# ============================================================
+
+print("=" * 75)
+print("STEP 5 : Correcting and Rebuilding Transformer Architecture")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 5.1 : Define Corrected Transformer Block
+# ------------------------------------------------------------
+
+print("\n[1] Defining Transformer Blocks")
+print("-" * 75)
+
+def transformer_block(
+    inputs,
+    num_heads,
+    key_dim,
+    ff_dim,
+    dropout_rate=0.20,
+    attention_dropout=0.10,
+    epsilon=1e-6
+):
+
+    attention_output = MultiHeadAttention(
+        num_heads=num_heads,
+        key_dim=key_dim,
+        dropout=attention_dropout
+    )(inputs, inputs)
+
+    attention_output = Dropout(
+        dropout_rate * 0.5
+    )(attention_output)
+
+    attention_residual = Add()([
+        inputs,
+        attention_output
+    ])
+
+    attention_normalized = LayerNormalization(
+        epsilon=epsilon
+    )(attention_residual)
+
+    ff_output = Dense(
+        ff_dim,
+        activation="relu"
+    )(attention_normalized)
+
+    ff_output = Dropout(
+        dropout_rate
+    )(ff_output)
+
+    ff_output = Dense(
+        128
+    )(ff_output)
+
+    ff_residual = Add()([
+        attention_normalized,
+        ff_output
+    ])
+
+    block_output = LayerNormalization(
+        epsilon=epsilon
+    )(ff_residual)
+
+    return block_output
+
+
+print("Transformer Block Function Defined.")
+
+# ------------------------------------------------------------
+# 5.2 : Define Input Layer
+# ------------------------------------------------------------
+
+print("\n[2] Defining Model Input")
+print("-" * 75)
+
+inputs = Input(
+    shape=(NUM_FEATURES, 1),
+    name="transformer_input"
+)
+
+print("Input Shape:", inputs.shape)
+
+# ------------------------------------------------------------
+# 5.3 : Feature Projection
+# ------------------------------------------------------------
+
+print("\n[3] Feature Projection")
+print("-" * 75)
+
+x = Dense(
+    128,
+    name="feature_projection"
+)(inputs)
+
+print("Projected Shape:", x.shape)
+
+# ------------------------------------------------------------
+# 5.4 : Correct Trainable Position Embedding
+# ------------------------------------------------------------
+
+print("\n[4] Correcting Position Embedding")
+print("-" * 75)
+
+# Explicitly create position indices with shape (1, 66)
+position_indices = tf.reshape(
+    tf.range(NUM_FEATURES),
+    shape=(1, NUM_FEATURES)
+)
+
+position_embedding = Embedding(
+    input_dim=NUM_FEATURES,
+    output_dim=128,
+    name="feature_position_embedding"
+)(position_indices)
+
+print("Position Indices Shape:", position_indices.shape)
+print("Position Embedding Shape:", position_embedding.shape)
+
+# Correct broadcasting:
+# (None, 66, 128) + (1, 66, 128)
+x = Add(
+    name="add_position_embedding"
+)([
+    x,
+    position_embedding
+])
+
+print("Combined Feature Shape:", x.shape)
+
+# ------------------------------------------------------------
+# 5.5 : Transformer Block 1
+# ------------------------------------------------------------
+
+print("\n[5] Building Transformer Block 1")
+print("-" * 75)
+
+x = transformer_block(
+    inputs=x,
+    num_heads=8,
+    key_dim=16,
+    ff_dim=128,
+    dropout_rate=0.20,
+    attention_dropout=0.10,
+    epsilon=1e-6
+)
+
+print("Block 1 Output Shape:", x.shape)
+
+# ------------------------------------------------------------
+# 5.6 : Transformer Block 2
+# ------------------------------------------------------------
+
+print("\n[6] Building Transformer Block 2")
+print("-" * 75)
+
+x = transformer_block(
+    inputs=x,
+    num_heads=8,
+    key_dim=16,
+    ff_dim=256,
+    dropout_rate=0.20,
+    attention_dropout=0.10,
+    epsilon=1e-6
+)
+
+print("Block 2 Output Shape:", x.shape)
+
+# ------------------------------------------------------------
+# 5.7 : Global Average Pooling
+# ------------------------------------------------------------
+
+print("\n[7] Global Average Pooling")
+print("-" * 75)
+
+x = GlobalAveragePooling1D(
+    name="global_average_pooling"
+)(x)
+
+print("Pooled Output Shape:", x.shape)
+
+# ------------------------------------------------------------
+# 5.8 : Classification Head
+# ------------------------------------------------------------
+
+print("\n[8] Building Classification Head")
+print("-" * 75)
+
+x = Dense(
+    256,
+    activation="relu",
+    name="classifier_dense_256"
+)(x)
+
+x = Dropout(
+    0.20,
+    name="classifier_dropout_1"
+)(x)
+
+x = Dense(
+    128,
+    activation="relu",
+    name="classifier_dense_128"
+)(x)
+
+x = Dropout(
+    0.20,
+    name="classifier_dropout_2"
+)(x)
+
+outputs = Dense(
+    NUM_CLASSES,
+    activation="softmax",
+    name="classification_output"
+)(x)
+
+print("Classification Output Shape:", outputs.shape)
+
+# ------------------------------------------------------------
+# 5.9 : Construct Corrected Model
+# ------------------------------------------------------------
+
+print("\n[9] Constructing Corrected Transformer Model")
+print("-" * 75)
+
+transformer_model = Model(
+    inputs=inputs,
+    outputs=outputs,
+    name="Transformer_IDS_66_Features"
+)
+
+# ------------------------------------------------------------
+# 5.10 : Display Model Summary
+# ------------------------------------------------------------
+
+print("\n[10] Corrected Transformer Model Summary")
+print("-" * 75)
+
+transformer_model.summary()
+
+# ------------------------------------------------------------
+# 5.11 : Verify Input and Output Shapes
+# ------------------------------------------------------------
+
+print("\n[11] Model Shape Verification")
+print("-" * 75)
+
+print("Expected Input Shape :", (None, 66, 1))
+print("Actual Input Shape   :", transformer_model.input_shape)
+
+print("Expected Output Shape:", (None, 14))
+print("Actual Output Shape  :", transformer_model.output_shape)
+
+assert transformer_model.input_shape == (None, 66, 1)
+
+assert transformer_model.output_shape == (None, NUM_CLASSES), (
+    "Incorrect model output shape. Expected (None, 14)."
+)
+
+# ------------------------------------------------------------
+# 5.12 : Verify Model Parameters
+# ------------------------------------------------------------
+
+print("\n[12] Model Parameter Verification")
+print("-" * 75)
+
+total_params = transformer_model.count_params()
+
+trainable_params = sum(
+    np.prod(weight.shape)
+    for weight in transformer_model.trainable_weights
+)
+
+print("Total Parameters    :", total_params)
+print("Trainable Parameters:", trainable_params)
+
+assert total_params > 0
+assert trainable_params == total_params
+
+# ------------------------------------------------------------
+# 5.13 : Final Architecture Verification
+# ------------------------------------------------------------
+
+print("\n[13] Final Architecture Verification")
+print("-" * 75)
+
+print("Input Features             : 66")
+print("Feature Projection         : 128")
+print("Position Embedding         : Trainable")
+print("Transformer Blocks         : 2")
+print("Attention Heads            : 8")
+print("Key Dimension              : 16")
+print("First FFN Dimension        : 128")
+print("Second FFN Dimension       : 256")
+print("Layer Normalization Epsilon: 1e-6")
+print("Classification Classes    :", NUM_CLASSES)
+
+print("\nCorrected Model Output Shape:", transformer_model.output_shape)
+
+print("\nTransformer architecture successfully rebuilt.")
+
+print("=" * 75)
+print("STEP 5 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 6]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 5.11 : Final Transformer Architecture Verification
+# ============================================================
+
+print("=" * 75)
+print("STEP 5.11 : Final Architecture Verification")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 1. Verify Input and Output Shapes
+# ------------------------------------------------------------
+
+print("\n[1] Checking Model Input and Output")
+print("-" * 75)
+
+assert transformer_model.input_shape == (None, 66, 1)
+assert transformer_model.output_shape == (None, 14)
+
+print("Input Shape :", transformer_model.input_shape)
+print("Output Shape:", transformer_model.output_shape)
+
+# ------------------------------------------------------------
+# 2. Verify Attention Layers
+# ------------------------------------------------------------
+
+print("\n[2] Checking Multi-Head Attention Layers")
+print("-" * 75)
+
+attention_layers = [
+    layer for layer in transformer_model.layers
+    if isinstance(layer, MultiHeadAttention)
+]
+
+assert len(attention_layers) == 2
+
+for index, layer in enumerate(attention_layers, start=1):
+
+    assert layer._num_heads == 8
+    assert layer._key_dim == 16
+    assert abs(layer._dropout - 0.10) < 1e-8
+
+    print(f"Attention Block {index}:")
+    print("  Heads       :", layer._num_heads)
+    print("  Key Dimension:", layer._key_dim)
+    print("  Dropout     :", layer._dropout)
+
+# ------------------------------------------------------------
+# 3. Verify Model Parameters
+# ------------------------------------------------------------
+
+print("\n[3] Checking Model Parameters")
+print("-" * 75)
+
+total_params = transformer_model.count_params()
+
+assert total_params == 300046
+
+print("Total Parameters    :", total_params)
+print("Trainable Parameters:", sum(
+    tf.keras.backend.count_params(weight)
+    for weight in transformer_model.trainable_weights
+))
+
+# ------------------------------------------------------------
+# 4. Final Architecture Confirmation
+# ------------------------------------------------------------
+
+print("\n[4] Final Architecture Confirmation")
+print("-" * 75)
+
+print("Input Features          : 66")
+print("Feature Projection      : 128")
+print("Position Embedding      : Trainable")
+print("Transformer Blocks      : 2")
+print("Attention Heads         : 8")
+print("Attention Key Dimension : 16")
+print("First FFN Dimension     : 128")
+print("Second FFN Dimension    : 256")
+print("Attention Dropout       : 0.10")
+print("FFN Dropout             : 0.20")
+print("Classification Classes : 14")
+
+assert transformer_model.output_shape[-1] == NUM_CLASSES
+
+print("\nAll architecture checks passed.")
+
+print("=" * 75)
+print("STEP 5 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 7]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 6 : Model Compilation and Callback Configuration
+# ============================================================
+
+print("=" * 75)
+print("STEP 6 : Compiling Transformer and Configuring Callbacks")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 6.1 : Verify Model and Dataset Variables
+# ------------------------------------------------------------
+
+print("\n[1] Verifying Model and Training Variables")
+print("-" * 75)
+
+assert transformer_model is not None
+assert X_train.shape[1:] == (66, 1)
+assert X_val.shape[1:] == (66, 1)
+assert y_train_cat.shape[1] == NUM_CLASSES
+assert y_val_cat.shape[1] == NUM_CLASSES
+
+print("Transformer Model :", transformer_model.name)
+print("Training Data     :", X_train.shape)
+print("Validation Data   :", X_val.shape)
+print("Training Labels   :", y_train_cat.shape)
+print("Validation Labels :", y_val_cat.shape)
+
+# ------------------------------------------------------------
+# 6.2 : Define Categorical Focal Loss
+# ------------------------------------------------------------
+
+print("\n[2] Defining Categorical Focal Loss")
+print("-" * 75)
+
+FOCAL_GAMMA = 2.0
+FOCAL_ALPHA = 0.25
+
+def categorical_focal_loss(y_true, y_pred):
+
+    epsilon = tf.keras.backend.epsilon()
+
+    y_pred = tf.clip_by_value(
+        y_pred,
+        epsilon,
+        1.0 - epsilon
+    )
+
+    cross_entropy = -y_true * tf.math.log(y_pred)
+
+    focal_weight = FOCAL_ALPHA * tf.pow(
+        1.0 - y_pred,
+        FOCAL_GAMMA
+    )
+
+    focal_loss = focal_weight * cross_entropy
+
+    return tf.reduce_sum(focal_loss, axis=-1)
+
+
+print("Loss Function : Categorical Focal Loss")
+print("Gamma         :", FOCAL_GAMMA)
+print("Alpha         :", FOCAL_ALPHA)
+
+# ------------------------------------------------------------
+# 6.3 : Configure Adam Optimizer
+# ------------------------------------------------------------
+
+print("\n[3] Configuring Adam Optimizer")
+print("-" * 75)
+
+LEARNING_RATE = 0.0003
+
+optimizer = tf.keras.optimizers.Adam(
+    learning_rate=LEARNING_RATE
+)
+
+print("Optimizer     : Adam")
+print("Learning Rate :", LEARNING_RATE)
+
+# ------------------------------------------------------------
+# 6.4 : Compile Transformer Model
+# ------------------------------------------------------------
+
+print("\n[4] Compiling Transformer Model")
+print("-" * 75)
+
+transformer_model.compile(
+    optimizer=optimizer,
+    loss=categorical_focal_loss,
+    metrics=["accuracy"]
+)
+
+print("Model compilation completed successfully.")
+
+# ------------------------------------------------------------
+# 6.5 : Configure Early Stopping
+# ------------------------------------------------------------
+
+print("\n[5] Configuring Early Stopping")
+print("-" * 75)
+
+early_stopping = EarlyStopping(
+    monitor="val_loss",
+    patience=7,
+    restore_best_weights=True,
+    verbose=1
+)
+
+print("Monitor             : val_loss")
+print("Patience            : 7")
+print("Restore Best Weights: True")
+
+# ------------------------------------------------------------
+# 6.6 : Configure Learning Rate Reduction
+# ------------------------------------------------------------
+
+print("\n[6] Configuring ReduceLROnPlateau")
+print("-" * 75)
+
+reduce_lr = ReduceLROnPlateau(
+    monitor="val_loss",
+    factor=0.5,
+    patience=3,
+    min_lr=1e-6,
+    verbose=1
+)
+
+print("Monitor       : val_loss")
+print("Factor        : 0.5")
+print("Patience      : 3")
+print("Minimum LR    : 0.000001")
+
+# ------------------------------------------------------------
+# 6.7 : Configure Model Checkpoint
+# ------------------------------------------------------------
+
+print("\n[7] Configuring Model Checkpoint")
+print("-" * 75)
+
+CHECKPOINT_PATH = os.path.join(
+    OUTPUT_DIR,
+    "best_transformer_ids.keras"
+)
+
+model_checkpoint = ModelCheckpoint(
+    filepath=CHECKPOINT_PATH,
+    monitor="val_loss",
+    save_best_only=True,
+    verbose=1
+)
+
+print("Checkpoint Path:", CHECKPOINT_PATH)
+print("Monitor        : val_loss")
+print("Save Best Only : True")
+
+# ------------------------------------------------------------
+# 6.8 : Collect Callbacks
+# ------------------------------------------------------------
+
+print("\n[8] Preparing Callback List")
+print("-" * 75)
+
+callbacks = [
+    early_stopping,
+    reduce_lr,
+    model_checkpoint
+]
+
+print("Total Callbacks:", len(callbacks))
+
+for callback in callbacks:
+    print(" -", callback.__class__.__name__)
+
+# ------------------------------------------------------------
+# 6.9 : Define Original Training Configuration
+# ------------------------------------------------------------
+
+print("\n[9] Training Configuration")
+print("-" * 75)
+
+EPOCHS = 50
+BATCH_SIZE = 512
+
+print("Maximum Epochs :", EPOCHS)
+print("Batch Size     :", BATCH_SIZE)
+print("Shuffle        : True")
+print("Validation     : CICIDS2017 Validation Set")
+
+# ------------------------------------------------------------
+# 6.10 : Final Compilation Verification
+# ------------------------------------------------------------
+
+print("\n[10] Final Compilation Verification")
+print("-" * 75)
+
+assert transformer_model.optimizer is not None
+assert len(callbacks) == 3
+assert os.path.isdir(OUTPUT_DIR)
+
+print("Optimizer       :", type(transformer_model.optimizer).__name__)
+print("Loss Function   :", transformer_model.loss.__name__)
+print("Metrics         :", transformer_model.metrics_names)
+print("Checkpoint Ready:", CHECKPOINT_PATH)
+print("Callbacks Ready :", len(callbacks))
+
+print("\nModel is compiled and ready for training.")
+print("Training has NOT started yet.")
+
+print("=" * 75)
+print("STEP 6 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 8]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 7 : Training Transformer IDS Model
+# ============================================================
+
+print("=" * 75)
+print("STEP 7 : Training Transformer IDS Model")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 7.1 : Final Pre-Training Verification
+# ------------------------------------------------------------
+
+print("\n[1] Final Pre-Training Verification")
+print("-" * 75)
+
+assert transformer_model.input_shape == (None, 66, 1)
+assert transformer_model.output_shape == (None, NUM_CLASSES)
+
+assert X_train.shape[0] == y_train_cat.shape[0]
+assert X_val.shape[0] == y_val_cat.shape[0]
+
+assert X_train.shape[1:] == (66, 1)
+assert X_val.shape[1:] == (66, 1)
+
+assert y_train_cat.shape[1] == NUM_CLASSES
+assert y_val_cat.shape[1] == NUM_CLASSES
+
+assert BATCH_SIZE == 512
+assert EPOCHS == 50
+assert len(callbacks) == 3
+
+print("Model              :", transformer_model.name)
+print("Training Samples   :", X_train.shape[0])
+print("Validation Samples :", X_val.shape[0])
+print("Input Features     :", NUM_FEATURES)
+print("Output Classes     :", NUM_CLASSES)
+print("Batch Size         :", BATCH_SIZE)
+print("Maximum Epochs     :", EPOCHS)
+print("Callbacks          :", len(callbacks))
+
+# ------------------------------------------------------------
+# 7.2 : Start Model Training
+# ------------------------------------------------------------
+
+print("\n[2] Starting Transformer Training")
+print("-" * 75)
+
+print("Training Dataset   : CICIDS2017 Training Set")
+print("Validation Dataset : CICIDS2017 Validation Set")
+print("Optimizer          : Adam")
+print("Learning Rate      :", LEARNING_RATE)
+print("Loss               : Categorical Focal Loss")
+print("Early Stopping     : Enabled")
+print("Learning Rate Scheduler: Enabled")
+print("Best Model Saving  : Enabled")
+
+print("\nTraining may take considerable time on CPU.")
+print("Please allow the training process to complete.")
+
+history = transformer_model.fit(
+    X_train,
+    y_train_cat,
+    validation_data=(
+        X_val,
+        y_val_cat
+    ),
+    epochs=EPOCHS,
+    batch_size=BATCH_SIZE,
+    shuffle=True,
+    callbacks=callbacks,
+    verbose=1
+)
+
+
+
+
+[CELL 9]
+------------------------------------------------------------------------------------------
+# ------------------------------------------------------------
+# 7.3 : Training Completion Summary
+# ------------------------------------------------------------
+
+print("\n[3] Training Completion Summary")
+print("-" * 75)
+
+completed_epochs = len(history.history["loss"])
+
+print("Completed Epochs :", completed_epochs)
+print("Best Training Loss :", min(history.history["loss"]))
+print("Best Validation Loss :", min(history.history["val_loss"]))
+print("Best Training Accuracy :", max(history.history["accuracy"]))
+print("Best Validation Accuracy :", max(history.history["val_accuracy"]))
+
+# ------------------------------------------------------------
+# 7.4 : Save Training History
+# ------------------------------------------------------------
+
+print("\n[4] Saving Training History")
+print("-" * 75)
+
+history_df = pd.DataFrame(history.history)
+
+history_csv_path = os.path.join(
+    OUTPUT_DIR,
+    "Transformer_66_Features_Training_History.csv"
+)
+
+history_df.to_csv(
+    history_csv_path,
+    index=False
+)
+
+print("Training History Saved:")
+print(history_csv_path)
+
+# ------------------------------------------------------------
+# 7.5 : Verify Best Model Checkpoint
+# ------------------------------------------------------------
+
+print("\n[5] Verifying Best Model Checkpoint")
+print("-" * 75)
+
+if os.path.exists(CHECKPOINT_PATH):
+
+    checkpoint_size = os.path.getsize(CHECKPOINT_PATH)
+
+    assert checkpoint_size > 0
+
+    print("Best Model Checkpoint: Available")
+    print("Checkpoint Path      :", CHECKPOINT_PATH)
+    print("Checkpoint Size      :", checkpoint_size, "bytes")
+
+else:
+    raise FileNotFoundError(
+        "Best model checkpoint was not created: "
+        + CHECKPOINT_PATH
+    )
+
+# ------------------------------------------------------------
+# 7.6 : Final Training Status
+# ------------------------------------------------------------
+
+print("\n[6] Final Training Status")
+print("-" * 75)
+
+print("Model Name       :", transformer_model.name)
+print("Completed Epochs :", completed_epochs)
+print("Training History :", history_csv_path)
+print("Best Checkpoint  :", CHECKPOINT_PATH)
+
+print("\nTransformer training completed successfully.")
+
+print("=" * 75)
+print("STEP 7 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 10]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 8 : Save Final Trained Transformer Model
+# ============================================================
+
+print("=" * 75)
+print("STEP 8 : Saving Final Trained Transformer Model")
+print("=" * 75)
+
+# ------------------------------------------------------------
+# 8.1 : Define Save Paths
+# ------------------------------------------------------------
+
+print("\n[1] Defining Model Save Paths")
+print("-" * 75)
+
+FINAL_MODEL_PATH = os.path.join(
+    OUTPUT_DIR,
+    "Transformer_IDS_66_Features_Final.keras"
+)
+
+FINAL_WEIGHTS_PATH = os.path.join(
+    OUTPUT_DIR,
+    "Transformer_IDS_66_Features_Final_Weights.weights.h5"
+)
+
+print("Final Model Path  :", FINAL_MODEL_PATH)
+print("Final Weights Path:", FINAL_WEIGHTS_PATH)
+
+# ------------------------------------------------------------
+# 8.2 : Save Complete Trained Model
+# ------------------------------------------------------------
+
+print("\n[2] Saving Complete Trained Model")
+print("-" * 75)
+
+transformer_model.save(
+    FINAL_MODEL_PATH,
+    include_optimizer=True
+)
+
+print("Complete model saved successfully.")
+
+# ------------------------------------------------------------
+# 8.3 : Save Model Weights Separately
+# ------------------------------------------------------------
+
+print("\n[3] Saving Model Weights")
+print("-" * 75)
+
+transformer_model.save_weights(
+    FINAL_WEIGHTS_PATH
+)
+
+print("Model weights saved successfully.")
+
+# ------------------------------------------------------------
+# 8.4 : Verify Saved Files
+# ------------------------------------------------------------
+
+print("\n[4] Verifying Saved Files")
+print("-" * 75)
+
+saved_files = [
+    CHECKPOINT_PATH,
+    FINAL_MODEL_PATH,
+    FINAL_WEIGHTS_PATH,
+    history_csv_path
+]
+
+for file_path in saved_files:
+
+    assert os.path.exists(file_path), (
+        "Missing saved file: " + file_path
+    )
+
+    file_size = os.path.getsize(file_path)
+
+    assert file_size > 0
+
+    print("\nFile:", os.path.basename(file_path))
+    print("Size:", round(file_size / (1024 * 1024), 3), "MB")
+    print("Status: Verified")
+
+# ------------------------------------------------------------
+# 8.5 : Final Save Confirmation
+# ------------------------------------------------------------
+
+print("\n[5] Final Save Confirmation")
+print("-" * 75)
+
+print("Model Name      :", transformer_model.name)
+print("Input Shape     :", transformer_model.input_shape)
+print("Output Shape    :", transformer_model.output_shape)
+print("Total Parameters:", transformer_model.count_params())
+
+print("\nAll model files and training history are saved.")
+print("Output Directory:", OUTPUT_DIR)
+
+print("=" * 75)
+print("STEP 8 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 11]
+------------------------------------------------------------------------------------------
+# ============================================================
+# STEP 9.1 : Reuse Best Restored Transformer Model
+# ============================================================
+
+print("=" * 75)
+print("STEP 9.1 : Verifying Trained Transformer Model")
+print("=" * 75)
+
+print("\n[1] Selecting Trained Model")
+print("-" * 75)
+
+# EarlyStopping restored the best validation weights.
+best_transformer_model = transformer_model
+
+print("Using existing trained Transformer model.")
+
+# ------------------------------------------------------------
+# 9.1.1 : Verify Model Architecture
+# ------------------------------------------------------------
+
+print("\n[2] Verifying Model Architecture")
+print("-" * 75)
+
+assert best_transformer_model.input_shape == (None, 66, 1)
+assert best_transformer_model.output_shape == (None, 14)
+
+print("Model Name :", best_transformer_model.name)
+print("Input Shape:", best_transformer_model.input_shape)
+print("Output Shape:", best_transformer_model.output_shape)
+
+# ------------------------------------------------------------
+# 9.1.2 : Verify Saved Best Checkpoint
+# ------------------------------------------------------------
+
+print("\n[3] Verifying Best Checkpoint File")
+print("-" * 75)
+
+assert os.path.exists(CHECKPOINT_PATH)
+assert os.path.getsize(CHECKPOINT_PATH) > 0
+
+print("Checkpoint Exists:", True)
+print("Checkpoint Size   :", round(
+    os.path.getsize(CHECKPOINT_PATH) / (1024 * 1024), 3
+), "MB")
+
+# ------------------------------------------------------------
+# 9.1.3 : Verify Test Dataset
+# ------------------------------------------------------------
+
+print("\n[4] Verifying CICIDS2017 Test Dataset")
+print("-" * 75)
+
+assert X_test.shape[1:] == (66, 1)
+assert len(X_test) == len(y_test)
+
+print("Test Samples :", len(X_test))
+print("Test Features:", X_test.shape[1])
+print("Test Classes :", NUM_CLASSES)
+
+print("\nModel and test dataset are ready for evaluation.")
+
+print("=" * 75)
+print("STEP 9.1 COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+
+[CELL 12]
+------------------------------------------------------------------------------------------
+
+# ============================================================
+# STEP 9.2 : CICIDS2017 Test Dataset Evaluation
+# ============================================================
+
+import os
+import gc
+import time
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+    confusion_matrix
+)
+
+print("=" * 80)
+print("STEP 9.2 : CICIDS2017 TEST DATASET EVALUATION")
+print("=" * 80)
+
+# ------------------------------------------------------------
+# 9.2.1 : Verify Evaluation Inputs
+# ------------------------------------------------------------
+
+print("\n[1] Verifying Evaluation Inputs")
+print("-" * 80)
+
+assert best_transformer_model is not None
+assert X_test.shape[1:] == (66, 1)
+assert len(X_test) == len(y_test)
+assert len(CLASS_NAMES) == NUM_CLASSES == 14
+
+print("Model              :", best_transformer_model.name)
+print("Test Data Shape    :", X_test.shape)
+print("Test Labels Shape  :", y_test.shape)
+print("Number of Classes  :", NUM_CLASSES)
+print("Batch Size         :", BATCH_SIZE)
+
+# ------------------------------------------------------------
+# 9.2.2 : Generate Model Predictions
+# ------------------------------------------------------------
+
+print("\n[2] Generating CICIDS2017 Test Predictions")
+print("-" * 80)
+
+start_time = time.time()
+
+y_test_prob = best_transformer_model.predict(
+    X_test,
+    batch_size=BATCH_SIZE,
+    verbose=1
+)
+
+prediction_time = time.time() - start_time
+
+assert y_test_prob.shape == (len(X_test), NUM_CLASSES)
+assert np.all(np.isfinite(y_test_prob))
+
+y_test_pred = np.argmax(y_test_prob, axis=1)
+
+print("\nPrediction completed successfully.")
+print("Probability Shape :", y_test_prob.shape)
+print("Prediction Shape  :", y_test_pred.shape)
+print("Prediction Time   :", round(prediction_time, 2), "seconds")
+
+# ------------------------------------------------------------
+# 9.2.3 : Calculate Evaluation Metrics
+# ------------------------------------------------------------
+
+print("\n[3] Calculating Evaluation Metrics")
+print("-" * 80)
+
+test_accuracy = accuracy_score(y_test, y_test_pred)
+
+test_precision_macro = precision_score(
+    y_test, y_test_pred, average="macro", zero_division=0
+)
+
+test_recall_macro = recall_score(
+    y_test, y_test_pred, average="macro", zero_division=0
+)
+
+test_f1_macro = f1_score(
+    y_test, y_test_pred, average="macro", zero_division=0
+)
+
+test_precision_weighted = precision_score(
+    y_test, y_test_pred, average="weighted", zero_division=0
+)
+
+test_recall_weighted = recall_score(
+    y_test, y_test_pred, average="weighted", zero_division=0
+)
+
+test_f1_weighted = f1_score(
+    y_test, y_test_pred, average="weighted", zero_division=0
+)
+
+print("\nCICIDS2017 TEST RESULTS")
+print("-" * 80)
+print(f"Accuracy          : {test_accuracy:.6f}")
+print(f"Macro Precision   : {test_precision_macro:.6f}")
+print(f"Macro Recall      : {test_recall_macro:.6f}")
+print(f"Macro F1-Score    : {test_f1_macro:.6f}")
+print(f"Weighted Precision: {test_precision_weighted:.6f}")
+print(f"Weighted Recall   : {test_recall_weighted:.6f}")
+print(f"Weighted F1-Score : {test_f1_weighted:.6f}")
+
+# ------------------------------------------------------------
+# 9.2.4 : Classification Report
+# ------------------------------------------------------------
+
+print("\n[4] Generating Classification Report")
+print("-" * 80)
+
+report_dict = classification_report(
+    y_test,
+    y_test_pred,
+    labels=np.arange(NUM_CLASSES),
+    target_names=CLASS_NAMES,
+    output_dict=True,
+    zero_division=0
+)
+
+report_text = classification_report(
+    y_test,
+    y_test_pred,
+    labels=np.arange(NUM_CLASSES),
+    target_names=CLASS_NAMES,
+    zero_division=0
+)
+
+print(report_text)
+
+report_df = pd.DataFrame(report_dict).transpose()
+
+report_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2017_Test_Classification_Report.csv"
+)
+
+report_df.to_csv(report_path, index=True)
+
+print("Classification Report Saved:")
+print(report_path)
+
+# ------------------------------------------------------------
+# 9.2.5 : Confusion Matrix
+# ------------------------------------------------------------
+
+print("\n[5] Generating Confusion Matrix")
+print("-" * 80)
+
+cm = confusion_matrix(
+    y_test,
+    y_test_pred,
+    labels=np.arange(NUM_CLASSES)
+)
+
+plt.figure(figsize=(16, 13))
+
+sns.heatmap(
+    cm,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=CLASS_NAMES,
+    yticklabels=CLASS_NAMES
+)
+
+plt.title("Transformer IDS - CICIDS2017 Test Confusion Matrix")
+plt.xlabel("Predicted Label")
+plt.ylabel("True Label")
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
+
+cm_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2017_Test_Confusion_Matrix.png"
+)
+
+plt.savefig(cm_path, dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("Confusion Matrix Saved:")
+print(cm_path)
+
+# ------------------------------------------------------------
+# 9.2.6 : Save Overall Evaluation Metrics
+# ------------------------------------------------------------
+
+print("\n[6] Saving Overall Evaluation Metrics")
+print("-" * 80)
+
+metrics_df = pd.DataFrame([{
+    "Dataset": "CICIDS2017_Test",
+    "Samples": len(y_test),
+    "Features": 66,
+    "Classes": NUM_CLASSES,
+    "Accuracy": test_accuracy,
+    "Macro_Precision": test_precision_macro,
+    "Macro_Recall": test_recall_macro,
+    "Macro_F1": test_f1_macro,
+    "Weighted_Precision": test_precision_weighted,
+    "Weighted_Recall": test_recall_weighted,
+    "Weighted_F1": test_f1_weighted,
+    "Prediction_Time_Seconds": prediction_time
+}])
+
+metrics_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2017_Test_Overall_Metrics.csv"
+)
+
+metrics_df.to_csv(metrics_path, index=False)
+
+print(metrics_df.to_string(index=False))
+print("\nMetrics Saved:")
+print(metrics_path)
+
+# ------------------------------------------------------------
+# 9.2.7 : Save Predictions and Confidence Scores
+# ------------------------------------------------------------
+
+print("\n[7] Saving Test Predictions")
+print("-" * 80)
+
+prediction_df = pd.DataFrame({
+    "True_Label_ID": y_test,
+    "Predicted_Label_ID": y_test_pred,
+    "True_Label": [CLASS_NAMES[int(i)] for i in y_test],
+    "Predicted_Label": [CLASS_NAMES[int(i)] for i in y_test_pred],
+    "Prediction_Confidence": np.max(y_test_prob, axis=1)
+})
+
+prediction_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2017_Test_Predictions.csv"
+)
+
+prediction_df.to_csv(prediction_path, index=False)
+
+print("Predictions Saved:")
+print(prediction_path)
+
+# ------------------------------------------------------------
+# 9.2.8 : Final Verification
+# ------------------------------------------------------------
+
+print("\n[8] Final Evaluation Verification")
+print("-" * 80)
+
+assert len(prediction_df) == len(X_test)
+assert cm.shape == (NUM_CLASSES, NUM_CLASSES)
+assert os.path.exists(report_path)
+assert os.path.exists(cm_path)
+assert os.path.exists(metrics_path)
+assert os.path.exists(prediction_path)
+
+print("Evaluation Samples :", len(prediction_df))
+print("Confusion Matrix   :", cm.shape)
+print("Report File        :", os.path.exists(report_path))
+print("Confusion Matrix   :", os.path.exists(cm_path))
+print("Metrics File       :", os.path.exists(metrics_path))
+print("Predictions File   :", os.path.exists(prediction_path))
+
+del y_test_prob
+gc.collect()
+
+print("\n" + "=" * 80)
+print("STEP 9.2 COMPLETED SUCCESSFULLY")
+print("=" * 80)
+
+
+
+[CELL 14]
+------------------------------------------------------------------------------------------
+
+# ============================================================
+# STEP 11 : Prepare CICIDS2018 Known Evaluation Data
+# ============================================================
+
+print("=" * 80)
+print("STEP 11 : PREPARING CICIDS2018 KNOWN DATASET")
+print("=" * 80)
+
+# ------------------------------------------------------------
+# 11.1 : Verify Required Columns and Class Mapping
+# ------------------------------------------------------------
+
+print("\n[1] Verifying Required Columns")
+print("-" * 80)
+
+assert "mapped_label" in cic2018_known_df.columns
+assert all(feature in cic2018_known_df.columns
+           for feature in selected_features)
+
+assert len(selected_features) == 66
+assert len(CLASS_NAMES) == NUM_CLASSES == 14
+
+# Create mapping from original CICIDS2017 class names to integer IDs
+class_to_id = {
+    class_name: class_id
+    for class_id, class_name in enumerate(CLASS_NAMES)
+}
+
+known_labels = set(cic2018_known_df["mapped_label"].unique())
+training_labels = set(CLASS_NAMES)
+
+unmapped_labels = known_labels - training_labels
+
+print("CICIDS2018 Known Classes :", len(known_labels))
+print("CICIDS2017 Training Classes:", len(training_labels))
+print("Unmapped Classes         :", unmapped_labels)
+
+assert len(unmapped_labels) == 0, (
+    "CICIDS2018 contains labels absent from the CICIDS2017 training classes."
+)
+
+print("All CICIDS2018 Known classes match the training class vocabulary.")
+
+# ------------------------------------------------------------
+# 11.2 : Prepare Feature Matrix
+# ------------------------------------------------------------
+
+print("\n[2] Preparing 66-Feature Input Matrix")
+print("-" * 80)
+
+X_known = cic2018_known_df[selected_features].to_numpy(
+    dtype=np.float32
+)
+
+assert X_known.shape == (len(cic2018_known_df), 66)
+assert np.all(np.isfinite(X_known))
+
+# Reshape for Transformer input
+X_known = X_known.reshape(
+    X_known.shape[0],
+    66,
+    1
+)
+
+print("X_known Shape:", X_known.shape)
+print("X_known Type :", X_known.dtype)
+
+# ------------------------------------------------------------
+# 11.3 : Convert Known Labels to CICIDS2017 Class IDs
+# ------------------------------------------------------------
+
+print("\n[3] Mapping CICIDS2018 Labels")
+print("-" * 80)
+
+y_known = (
+    cic2018_known_df["mapped_label"]
+    .map(class_to_id)
+    .to_numpy(dtype=np.int32)
+)
+
+assert len(y_known) == len(X_known)
+assert y_known.min() >= 0
+assert y_known.max() < NUM_CLASSES
+
+print("y_known Shape:", y_known.shape)
+print("y_known Type :", y_known.dtype)
+
+# ------------------------------------------------------------
+# 11.4 : Verify Class Mapping
+# ------------------------------------------------------------
+
+print("\n[4] Verifying Class Mapping")
+print("-" * 80)
+
+mapping_df = pd.DataFrame({
+    "Mapped_Class": sorted(known_labels),
+    "Class_ID": [
+        class_to_id[label]
+        for label in sorted(known_labels)
+    ]
+})
+
+print(mapping_df.to_string(index=False))
+
+print("\nCICIDS2018 Known Class Distribution:")
+known_distribution = pd.Series(y_known).value_counts().sort_index()
+
+for class_id, count in known_distribution.items():
+    print(
+        f"Class ID {class_id:2d} | "
+        f"{CLASS_NAMES[class_id]:20s} | "
+        f"{count:,} samples"
+    )
+
+# ------------------------------------------------------------
+# 11.5 : Final Verification
+# ------------------------------------------------------------
+
+print("\n[5] Final Evaluation Data Verification")
+print("-" * 80)
+
+assert X_known.shape == (110892, 66, 1)
+assert y_known.shape == (110892,)
+assert len(np.unique(y_known)) == 11
+
+print("CICIDS2018 Known Samples :", len(X_known))
+print("Feature Count            :", X_known.shape[1])
+print("Transformer Input Shape  :", X_known.shape)
+print("Represented Classes      :", len(np.unique(y_known)))
+print("Missing Feature Values   :", int(np.isnan(X_known).sum()))
+print("Missing Labels           :", int(pd.isna(y_known).sum()))
+
+print("\n" + "=" * 80)
+print("STEP 11 COMPLETED SUCCESSFULLY")
+print("CICIDS2018 KNOWN DATA IS READY FOR EVALUATION")
+print("=" * 80)
+
+
+
+[CELL 15]
+------------------------------------------------------------------------------------------
+
+# ============================================================
+# STEP 12 : CICIDS2018 KNOWN CROSS-DATASET EVALUATION
+# ============================================================
+
+print("=" * 80)
+print("STEP 12 : CICIDS2018 KNOWN CROSS-DATASET EVALUATION")
+print("=" * 80)
+
+# ------------------------------------------------------------
+# 12.1 : Verify Evaluation Inputs
+# ------------------------------------------------------------
+
+print("\n[1] Verifying Evaluation Inputs")
+print("-" * 80)
+
+assert best_transformer_model.input_shape == (None, 66, 1)
+assert best_transformer_model.output_shape == (None, 14)
+assert X_known.shape == (110892, 66, 1)
+assert len(X_known) == len(y_known)
+
+print("Model              :", best_transformer_model.name)
+print("Known Dataset Shape:", X_known.shape)
+print("Known Labels Shape :", y_known.shape)
+print("Evaluation Samples :", len(y_known))
+print("Evaluation Classes :", len(np.unique(y_known)))
+
+# ------------------------------------------------------------
+# 12.2 : Generate Predictions
+# ------------------------------------------------------------
+
+print("\n[2] Generating CICIDS2018 Known Predictions")
+print("-" * 80)
+
+start_time = time.time()
+
+y_known_prob = best_transformer_model.predict(
+    X_known,
+    batch_size=BATCH_SIZE,
+    verbose=1
+)
+
+known_prediction_time = time.time() - start_time
+
+assert y_known_prob.shape == (len(X_known), NUM_CLASSES)
+assert np.all(np.isfinite(y_known_prob))
+
+y_known_pred = np.argmax(y_known_prob, axis=1)
+
+print("\nPrediction completed.")
+print("Probability Shape :", y_known_prob.shape)
+print("Prediction Shape  :", y_known_pred.shape)
+print("Prediction Time   :", round(known_prediction_time, 2), "seconds")
+
+# ------------------------------------------------------------
+# 12.3 : Calculate Overall Metrics
+# ------------------------------------------------------------
+
+print("\n[3] Calculating Cross-Dataset Metrics")
+print("-" * 80)
+
+known_accuracy = accuracy_score(y_known, y_known_pred)
+
+known_precision_macro = precision_score(
+    y_known, y_known_pred, average="macro", zero_division=0
+)
+
+known_recall_macro = recall_score(
+    y_known, y_known_pred, average="macro", zero_division=0
+)
+
+known_f1_macro = f1_score(
+    y_known, y_known_pred, average="macro", zero_division=0
+)
+
+known_precision_weighted = precision_score(
+    y_known, y_known_pred, average="weighted", zero_division=0
+)
+
+known_recall_weighted = recall_score(
+    y_known, y_known_pred, average="weighted", zero_division=0
+)
+
+known_f1_weighted = f1_score(
+    y_known, y_known_pred, average="weighted", zero_division=0
+)
+
+print("\nCICIDS2018 KNOWN RESULTS")
+print("-" * 80)
+print(f"Accuracy          : {known_accuracy:.6f}")
+print(f"Macro Precision   : {known_precision_macro:.6f}")
+print(f"Macro Recall      : {known_recall_macro:.6f}")
+print(f"Macro F1-Score    : {known_f1_macro:.6f}")
+print(f"Weighted Precision: {known_precision_weighted:.6f}")
+print(f"Weighted Recall   : {known_recall_weighted:.6f}")
+print(f"Weighted F1-Score : {known_f1_weighted:.6f}")
+
+# ------------------------------------------------------------
+# 12.4 : Classification Report
+# ------------------------------------------------------------
+
+print("\n[4] Generating Classification Report")
+print("-" * 80)
+
+known_report_dict = classification_report(
+    y_known,
+    y_known_pred,
+    labels=np.arange(NUM_CLASSES),
+    target_names=CLASS_NAMES,
+    output_dict=True,
+    zero_division=0
+)
+
+known_report_text = classification_report(
+    y_known,
+    y_known_pred,
+    labels=np.arange(NUM_CLASSES),
+    target_names=CLASS_NAMES,
+    zero_division=0
+)
+
+print(known_report_text)
+
+known_report_df = pd.DataFrame(
+    known_report_dict
+).transpose()
+
+known_report_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Known_Classification_Report.csv"
+)
+
+known_report_df.to_csv(known_report_path, index=True)
+
+print("Classification Report Saved:")
+print(known_report_path)
+
+# ------------------------------------------------------------
+# 12.5 : Confusion Matrix
+# ------------------------------------------------------------
+
+print("\n[5] Generating Confusion Matrix")
+print("-" * 80)
+
+known_cm = confusion_matrix(
+    y_known,
+    y_known_pred,
+    labels=np.arange(NUM_CLASSES)
+)
+
+plt.figure(figsize=(16, 13))
+
+sns.heatmap(
+    known_cm,
+    annot=True,
+    fmt="d",
+    cmap="Blues",
+    xticklabels=CLASS_NAMES,
+    yticklabels=CLASS_NAMES
+)
+
+plt.title("Transformer IDS - CICIDS2018 Known Confusion Matrix")
+plt.xlabel("Predicted Label")
+plt.ylabel("True Label")
+plt.xticks(rotation=45, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
+
+known_cm_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Known_Confusion_Matrix.png"
+)
+
+plt.savefig(known_cm_path, dpi=300, bbox_inches="tight")
+plt.show()
+plt.close()
+
+print("Confusion Matrix Saved:")
+print(known_cm_path)
+
+# ------------------------------------------------------------
+# 12.6 : Save Overall Metrics
+# ------------------------------------------------------------
+
+print("\n[6] Saving Overall Evaluation Metrics")
+print("-" * 80)
+
+known_metrics_df = pd.DataFrame([{
+    "Dataset": "CICIDS2018_Known",
+    "Samples": len(y_known),
+    "Features": 66,
+    "Represented_Classes": len(np.unique(y_known)),
+    "Model_Output_Classes": NUM_CLASSES,
+    "Accuracy": known_accuracy,
+    "Macro_Precision": known_precision_macro,
+    "Macro_Recall": known_recall_macro,
+    "Macro_F1": known_f1_macro,
+    "Weighted_Precision": known_precision_weighted,
+    "Weighted_Recall": known_recall_weighted,
+    "Weighted_F1": known_f1_weighted,
+    "Prediction_Time_Seconds": known_prediction_time
+}])
+
+known_metrics_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Known_Overall_Metrics.csv"
+)
+
+known_metrics_df.to_csv(known_metrics_path, index=False)
+
+print(known_metrics_df.to_string(index=False))
+print("\nMetrics Saved:")
+print(known_metrics_path)
+
+# ------------------------------------------------------------
+# 12.7 : Save Predictions and Confidence Scores
+# ------------------------------------------------------------
+
+print("\n[7] Saving Known Dataset Predictions")
+print("-" * 80)
+
+known_prediction_df = pd.DataFrame({
+    "True_Label_ID": y_known,
+    "Predicted_Label_ID": y_known_pred,
+    "True_Label": [CLASS_NAMES[int(i)] for i in y_known],
+    "Predicted_Label": [CLASS_NAMES[int(i)] for i in y_known_pred],
+    "Prediction_Confidence": np.max(y_known_prob, axis=1)
+})
+
+known_prediction_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Known_Predictions.csv"
+)
+
+known_prediction_df.to_csv(
+    known_prediction_path,
+    index=False
+)
+
+print("Predictions Saved:")
+print(known_prediction_path)
+
+# ------------------------------------------------------------
+# 12.8 : Final Verification
+# ------------------------------------------------------------
+
+print("\n[8] Final Evaluation Verification")
+print("-" * 80)
+
+assert known_cm.shape == (NUM_CLASSES, NUM_CLASSES)
+assert len(known_prediction_df) == len(X_known)
+
+assert os.path.exists(known_report_path)
+assert os.path.exists(known_cm_path)
+assert os.path.exists(known_metrics_path)
+assert os.path.exists(known_prediction_path)
+
+print("Evaluation Samples :", len(known_prediction_df))
+print("Confusion Matrix   :", known_cm.shape)
+print("Classification CSV :", os.path.exists(known_report_path))
+print("Confusion Matrix PNG:", os.path.exists(known_cm_path))
+print("Metrics CSV        :", os.path.exists(known_metrics_path))
+print("Predictions CSV    :", os.path.exists(known_prediction_path))
+
+del y_known_prob
+gc.collect()
+
+print("\n" + "=" * 80)
+print("STEP 12 COMPLETED SUCCESSFULLY")
+print("=" * 80)
+
+
+
+[CELL 17]
+------------------------------------------------------------------------------------------
+
+# ============================================================
+# STEP 14 : Prepare CICIDS2018 Unseen Evaluation Data
+# ============================================================
+
+print("=" * 80)
+print("STEP 14 : PREPARING CICIDS2018 UNSEEN DATASET")
+print("=" * 80)
+
+# ------------------------------------------------------------
+# 14.1 : Verify Required Columns
+# ------------------------------------------------------------
+
+print("\n[1] Verifying Required Columns")
+print("-" * 80)
+
+assert "unseen_label" in cic2018_unseen_df.columns
+assert all(
+    feature in cic2018_unseen_df.columns
+    for feature in selected_features
+)
+
+assert len(selected_features) == 66
+assert best_transformer_model.input_shape == (None, 66, 1)
+assert best_transformer_model.output_shape == (None, 14)
+
+print("Selected Features :", len(selected_features))
+print("Unseen Label Column: unseen_label")
+print("Training Classes   :", NUM_CLASSES)
+
+# ------------------------------------------------------------
+# 14.2 : Prepare Feature Matrix
+# ------------------------------------------------------------
+
+print("\n[2] Preparing 66-Feature Input Matrix")
+print("-" * 80)
+
+X_unseen = cic2018_unseen_df[selected_features].to_numpy(
+    dtype=np.float32
+)
+
+assert X_unseen.shape == (len(cic2018_unseen_df), 66)
+assert np.all(np.isfinite(X_unseen))
+
+X_unseen = X_unseen.reshape(
+    X_unseen.shape[0],
+    66,
+    1
+)
+
+print("X_unseen Shape:", X_unseen.shape)
+print("X_unseen Type :", X_unseen.dtype)
+
+# ------------------------------------------------------------
+# 14.3 : Preserve Unseen Attack Labels
+# ------------------------------------------------------------
+
+print("\n[3] Preserving Unseen Attack Labels")
+print("-" * 80)
+
+unseen_true_labels = (
+    cic2018_unseen_df["unseen_label"]
+    .astype(str)
+    .to_numpy()
+)
+
+assert len(unseen_true_labels) == len(X_unseen)
+assert pd.Series(unseen_true_labels).notna().all()
+
+unseen_classes = sorted(np.unique(unseen_true_labels))
+
+print("Unseen Attack Classes:", unseen_classes)
+
+print("\nUnseen Class Distribution:")
+print(
+    pd.Series(unseen_true_labels)
+    .value_counts()
+    .to_string()
+)
+
+# ------------------------------------------------------------
+# 14.4 : Verify Unseen Classes Are Absent From Training
+# ------------------------------------------------------------
+
+print("\n[4] Verifying Unseen Class Separation")
+print("-" * 80)
+
+overlapping_classes = set(unseen_classes).intersection(
+    set(CLASS_NAMES)
+)
+
+print("Training Classes :", CLASS_NAMES)
+print("Unseen Classes   :", unseen_classes)
+print("Overlapping Labels:", overlapping_classes)
+
+assert len(overlapping_classes) == 0, (
+    "An unseen dataset label overlaps with a training class name."
+)
+
+print("Both unseen attack labels are absent from the training classes.")
+
+# ------------------------------------------------------------
+# 14.5 : Final Verification
+# ------------------------------------------------------------
+
+print("\n[5] Final Dataset Verification")
+print("-" * 80)
+
+assert X_unseen.shape == (10005, 66, 1)
+assert len(unseen_true_labels) == 10005
+assert len(unseen_classes) == 2
+
+print("Unseen Samples       :", len(X_unseen))
+print("Feature Count        :", X_unseen.shape[1])
+print("Transformer Input    :", X_unseen.shape)
+print("Unseen Attack Classes:", len(unseen_classes))
+print("Missing Feature Values:", int(np.isnan(X_unseen).sum()))
+
+print("\n" + "=" * 80)
+print("STEP 14 COMPLETED SUCCESSFULLY")
+print("CICIDS2018 UNSEEN DATA IS READY FOR MODEL EVALUATION")
+print("=" * 80)
+
+
+
+[CELL 18]
+------------------------------------------------------------------------------------------
+
+# ============================================================
+# STEP 15 : CICIDS2018 UNSEEN ATTACK PREDICTION ANALYSIS
+# ============================================================
+
+print("=" * 80)
+print("STEP 15 : CICIDS2018 UNSEEN ATTACK EVALUATION")
+print("=" * 80)
+
+# ------------------------------------------------------------
+# 15.1 : Verify Evaluation Inputs
+# ------------------------------------------------------------
+
+print("\n[1] Verifying Evaluation Inputs")
+print("-" * 80)
+
+assert X_unseen.shape == (10005, 66, 1)
+assert len(unseen_true_labels) == len(X_unseen)
+assert best_transformer_model.output_shape == (None, 14)
+
+print("Model              :", best_transformer_model.name)
+print("Unseen Data Shape  :", X_unseen.shape)
+print("Unseen Samples     :", len(X_unseen))
+print("Known Output Classes:", NUM_CLASSES)
+
+# ------------------------------------------------------------
+# 15.2 : Generate Predictions
+# ------------------------------------------------------------
+
+print("\n[2] Generating Unseen Dataset Predictions")
+print("-" * 80)
+
+start_time = time.time()
+
+y_unseen_prob = best_transformer_model.predict(
+    X_unseen,
+    batch_size=BATCH_SIZE,
+    verbose=1
+)
+
+unseen_prediction_time = time.time() - start_time
+
+assert y_unseen_prob.shape == (len(X_unseen), NUM_CLASSES)
+assert np.all(np.isfinite(y_unseen_prob))
+
+y_unseen_pred = np.argmax(y_unseen_prob, axis=1)
+unseen_confidence = np.max(y_unseen_prob, axis=1)
+
+assert len(y_unseen_pred) == len(X_unseen)
+assert np.all((unseen_confidence >= 0) & (unseen_confidence <= 1))
+
+print("\nPrediction completed.")
+print("Probability Shape :", y_unseen_prob.shape)
+print("Prediction Shape  :", y_unseen_pred.shape)
+print("Prediction Time   :", round(unseen_prediction_time, 2), "seconds")
+
+# ------------------------------------------------------------
+# 15.3 : Overall Confidence Statistics
+# ------------------------------------------------------------
+
+print("\n[3] Overall Confidence Statistics")
+print("-" * 80)
+
+print(f"Mean Confidence   : {np.mean(unseen_confidence):.6f}")
+print(f"Median Confidence : {np.median(unseen_confidence):.6f}")
+print(f"Std Confidence    : {np.std(unseen_confidence):.6f}")
+print(f"Minimum Confidence: {np.min(unseen_confidence):.6f}")
+print(f"Maximum Confidence: {np.max(unseen_confidence):.6f}")
+
+# ------------------------------------------------------------
+# 15.4 : Class-Wise Unseen Attack Analysis
+# ------------------------------------------------------------
+
+print("\n[4] Class-Wise Unseen Attack Analysis")
+print("-" * 80)
+
+unseen_analysis_rows = []
+
+for attack_name in unseen_classes:
+
+    mask = unseen_true_labels == attack_name
+
+    class_confidence = unseen_confidence[mask]
+    class_predictions = y_unseen_pred[mask]
+
+    predicted_class_counts = pd.Series(
+        [CLASS_NAMES[int(i)] for i in class_predictions]
+    ).value_counts()
+
+    print("\nUnseen Attack:", attack_name)
+    print("-" * 60)
+    print("Samples          :", int(mask.sum()))
+    print(f"Mean Confidence  : {np.mean(class_confidence):.6f}")
+    print(f"Median Confidence: {np.median(class_confidence):.6f}")
+    print(f"Minimum Confidence: {np.min(class_confidence):.6f}")
+    print(f"Maximum Confidence: {np.max(class_confidence):.6f}")
+
+    print("\nPredicted Known-Class Distribution:")
+    print(predicted_class_counts.to_string())
+
+    unseen_analysis_rows.append({
+        "Unseen_Attack": attack_name,
+        "Samples": int(mask.sum()),
+        "Mean_Confidence": float(np.mean(class_confidence)),
+        "Median_Confidence": float(np.median(class_confidence)),
+        "Std_Confidence": float(np.std(class_confidence)),
+        "Minimum_Confidence": float(np.min(class_confidence)),
+        "Maximum_Confidence": float(np.max(class_confidence)),
+        "Most_Predicted_Known_Class": predicted_class_counts.index[0]
+    })
+
+unseen_analysis_df = pd.DataFrame(unseen_analysis_rows)
+
+# ------------------------------------------------------------
+# 15.5 : Confidence Threshold Distribution
+# ------------------------------------------------------------
+
+print("\n[5] Confidence Distribution at Descriptive Thresholds")
+print("-" * 80)
+
+# These are descriptive thresholds only.
+# They are NOT validated zero-day rejection thresholds.
+
+descriptive_thresholds = [0.50, 0.70, 0.80, 0.90]
+
+threshold_rows = []
+
+for attack_name in unseen_classes:
+
+    mask = unseen_true_labels == attack_name
+    class_confidence = unseen_confidence[mask]
+
+    for threshold in descriptive_thresholds:
+
+        below_count = int(np.sum(class_confidence < threshold))
+        above_count = int(np.sum(class_confidence >= threshold))
+
+        threshold_rows.append({
+            "Unseen_Attack": attack_name,
+            "Confidence_Threshold": threshold,
+            "Below_Threshold_Count": below_count,
+            "Below_Threshold_Percentage": (
+                below_count / len(class_confidence)
+            ) * 100,
+            "At_Or_Above_Threshold_Count": above_count,
+            "At_Or_Above_Threshold_Percentage": (
+                above_count / len(class_confidence)
+            ) * 100
+        })
+
+threshold_df = pd.DataFrame(threshold_rows)
+
+print(threshold_df.to_string(index=False))
+
+# ------------------------------------------------------------
+# 15.6 : Save Detailed Predictions
+# ------------------------------------------------------------
+
+print("\n[6] Saving Unseen Dataset Predictions")
+print("-" * 80)
+
+unseen_prediction_df = pd.DataFrame({
+    "True_Unseen_Attack": unseen_true_labels,
+    "Predicted_Known_Class_ID": y_unseen_pred,
+    "Predicted_Known_Class": [
+        CLASS_NAMES[int(i)] for i in y_unseen_pred
+    ],
+    "Maximum_Softmax_Confidence": unseen_confidence
+})
+
+# Include each known-class probability for further analysis.
+for class_id, class_name in enumerate(CLASS_NAMES):
+    unseen_prediction_df[
+        f"Probability_{class_name}"
+    ] = y_unseen_prob[:, class_id]
+
+unseen_prediction_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Unseen_Predictions_and_Confidence.csv"
+)
+
+unseen_prediction_df.to_csv(
+    unseen_prediction_path,
+    index=False
+)
+
+# ------------------------------------------------------------
+# 15.7 : Save Class-Wise and Threshold Results
+# ------------------------------------------------------------
+
+print("\n[7] Saving Unseen Analysis Results")
+print("-" * 80)
+
+unseen_analysis_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Unseen_Classwise_Confidence.csv"
+)
+
+threshold_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Unseen_Confidence_Threshold_Analysis.csv"
+)
+
+unseen_analysis_df.to_csv(unseen_analysis_path, index=False)
+threshold_df.to_csv(threshold_path, index=False)
+
+print("Predictions File :", unseen_prediction_path)
+print("Classwise File   :", unseen_analysis_path)
+print("Threshold File   :", threshold_path)
+
+# ------------------------------------------------------------
+# 15.8 : Plot Confidence Distribution
+# ------------------------------------------------------------
+
+print("\n[8] Plotting Unseen Attack Confidence Distribution")
+print("-" * 80)
+
+plt.figure(figsize=(10, 6))
+
+for attack_name in unseen_classes:
+
+    mask = unseen_true_labels == attack_name
+
+    sns.histplot(
+        unseen_confidence[mask],
+        bins=30,
+        stat="density",
+        element="step",
+        fill=False,
+        label=attack_name
+    )
+
+plt.title("Transformer Confidence on CICIDS2018 Unseen Attacks")
+plt.xlabel("Maximum Softmax Confidence")
+plt.ylabel("Density")
+plt.legend()
+plt.tight_layout()
+
+unseen_confidence_plot_path = os.path.join(
+    OUTPUT_DIR,
+    "CICIDS2018_Unseen_Confidence_Distribution.png"
+)
+
+plt.savefig(
+    unseen_confidence_plot_path,
+    dpi=300,
+    bbox_inches="tight"
+)
+
+plt.show()
+plt.close()
+
+print("Confidence Plot Saved:")
+print(unseen_confidence_plot_path)
+
+# ------------------------------------------------------------
+# 15.9 : Final Verification
+# ------------------------------------------------------------
+
+print("\n[9] Final Evaluation Verification")
+print("-" * 80)
+
+assert len(unseen_prediction_df) == len(X_unseen)
+assert len(unseen_analysis_df) == len(unseen_classes)
+assert len(threshold_df) == len(unseen_classes) * len(descriptive_thresholds)
+
+assert os.path.exists(unseen_prediction_path)
+assert os.path.exists(unseen_analysis_path)
+assert os.path.exists(threshold_path)
+assert os.path.exists(unseen_confidence_plot_path)
+
+print("Unseen Samples       :", len(unseen_prediction_df))
+print("Unseen Attack Classes:", len(unseen_analysis_df))
+print("Prediction File      :", os.path.exists(unseen_prediction_path))
+print("Classwise File       :", os.path.exists(unseen_analysis_path))
+print("Threshold File       :", os.path.exists(threshold_path))
+print("Confidence Plot      :", os.path.exists(unseen_confidence_plot_path))
+
+del y_unseen_prob
+gc.collect()
+
+print("\n" + "=" * 80)
+print("STEP 15 COMPLETED SUCCESSFULLY")
+print("=" * 80)
+

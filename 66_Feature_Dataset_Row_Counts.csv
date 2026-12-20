@@ -1,0 +1,4 @@
+Dataset,Rows,Columns,Has_label,Has_original_label,Has_mapped_label,File_size_MB
+CICIDS2017 Test 66 Scaled,487139,67,True,False,False,350.641
+CICIDS2018 Known 66 Scaled,110892,70,True,True,True,113.458
+CICIDS2018 Unseen 66 Scaled,10005,69,False,True,False,10.266

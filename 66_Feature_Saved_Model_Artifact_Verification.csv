@@ -1,0 +1,10 @@
+Model,Artifact,Exists,Size_MB,Last_Modified
+Random Forest,RandomForest_CICIDS2017_66_Features.pkl,True,30.179,2026-12-04T14:21:32
+XGBoost,XGBoost_66_Features_Model.pkl,True,2.331,2026-12-04T23:09:34
+XGBoost,XGBoost_66_Features_Model.json,True,9.272,2026-12-04T23:08:19
+LightGBM,LightGBM_66_Features_Model.pkl,True,10.111,2026-12-04T23:40:15
+MLP,MLP_66_Features_Best_Model.h5,True,0.749,2026-12-05T00:03:36
+MLP,MLP_66_Features_Final_Model.h5,True,0.749,2026-12-05T00:04:18
+Transformer,best_transformer_ids.keras,True,3.783,2026-12-05T14:05:59
+Transformer,Transformer_IDS_66_Features_Final.keras,True,3.783,2026-12-05T20:46:19
+Transformer,Transformer_IDS_66_Features_Final_Weights.weights.h5,True,1.212,2026-12-05T20:46:19
