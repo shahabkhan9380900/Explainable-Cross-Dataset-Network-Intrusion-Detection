@@ -1,0 +1,9 @@
+Filename,Total_Columns,Feature_Count,Label_Columns,First_Three_Columns,Last_Three_Columns
+CICIDS2017_Train_66_Scaled.csv,67,66,label,"src_port, dst_port, duration","subflow_fwd_packets, subflow_fwd_bytes, label"
+CICIDS2017_Test_66_Scaled.csv,67,66,label,"src_port, dst_port, duration","subflow_fwd_packets, subflow_fwd_bytes, label"
+CICIDS2017_Train_66 features.csv,67,66,label,"src_port, dst_port, duration","subflow_fwd_packets, subflow_fwd_bytes, label"
+CICIDS2017_Test_66 features.csv,67,66,label,"src_port, dst_port, duration","subflow_fwd_packets, subflow_fwd_bytes, label"
+CICIDS2018_Known_66_Scaled.csv,70,69,label,"src_port, dst_port, duration","source_file, mapped_label, label"
+CICIDS2018_Unseen_66_Scaled.csv,69,69,,"src_port, dst_port, duration","original_label, source_file, unseen_label"
+CICIDS2018_Known_66_Unscaled.csv,70,69,label,"src_port, dst_port, duration","source_file, mapped_label, label"
+CICIDS2018_Unseen_66_Unscaled.csv,69,69,,"src_port, dst_port, duration","original_label, source_file, unseen_label"
